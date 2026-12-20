@@ -28,6 +28,8 @@ import { PRESET_ASSETS } from './PinDesignerModal';
 type AuthTabMode = 'login' | 'register' | 'reset';
 
 interface LandingPageProps {
+  supabaseConfigured?: boolean;
+  supabaseConfigIssue?: '' | 'postgres_uri' | 'invalid_url';
   themeMode: AppThemeMode;
   onChangeTheme: (mode: AppThemeMode) => void;
   fontStyle: FontStyleId;
@@ -175,6 +177,8 @@ const FAQ_ITEMS = [
 ];
 
 function AuthFormCard({
+  supabaseConfigured = true,
+  supabaseConfigIssue = '',
   mode,
   onChangeMode,
   signingIn,
@@ -186,6 +190,8 @@ function AuthFormCard({
   onPasswordReset,
   onCloseModal,
 }: {
+  supabaseConfigured?: boolean;
+  supabaseConfigIssue?: '' | 'postgres_uri' | 'invalid_url';
   mode: AuthTabMode;
   onChangeMode: (next: AuthTabMode) => void;
   signingIn: boolean;
@@ -280,6 +286,33 @@ function AuthFormCard({
           </button>
         )}
       </div>
+
+      {!supabaseConfigured && (
+        <div className="mb-4 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3.5 py-3 space-y-1.5 leading-relaxed">
+          <div className="font-semibold">
+            {supabaseConfigIssue === 'postgres_uri'
+              ? 'Format URL Supabase Keliru (Jangan Pakai postgresql://)'
+              : supabaseConfigIssue === 'invalid_url'
+                ? 'Format URL Supabase Tidak Valid'
+                : 'Konfigurasi Supabase Diperlukan'}
+          </div>
+          {supabaseConfigIssue === 'postgres_uri' ? (
+            <p>
+              Anda memasukkan Connection String database (<span className="font-mono">postgresql://...</span>). Untuk{' '}
+              <span className="font-mono">VITE_SUPABASE_URL</span>, gunakan <strong>Project URL</strong> berbentuk{' '}
+              <span className="font-mono">https://kodeproyek.supabase.co</span> dari menu{' '}
+              <strong>Supabase → Project Settings → Data API / API</strong>.
+            </p>
+          ) : (
+            <p>
+              Isi <span className="font-mono">VITE_SUPABASE_URL</span> (berbentuk{' '}
+              <span className="font-mono">https://kodeproyek.supabase.co</span>) dan{' '}
+              <span className="font-mono">VITE_SUPABASE_ANON_KEY</span> di panel Variables/Secrets hosting, lalu jalankan{' '}
+              <span className="font-mono">supabase-schema.sql</span> di SQL Editor Supabase.
+            </p>
+          )}
+        </div>
+      )}
 
       {mode !== 'reset' && (
         <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 mb-5">
@@ -463,6 +496,8 @@ function AuthFormCard({
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
+  supabaseConfigured = true,
+  supabaseConfigIssue = '',
   themeMode,
   onChangeTheme,
   fontStyle,
@@ -1141,6 +1176,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <div className="lg:col-span-6">
             <AuthFormCard
+              supabaseConfigured={supabaseConfigured}
+              supabaseConfigIssue={supabaseConfigIssue}
               mode={authTabMode}
               onChangeMode={setAuthTabMode}
               signingIn={signingIn}
@@ -1238,6 +1275,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto">
           <div className="w-full max-w-md my-auto">
             <AuthFormCard
+              supabaseConfigured={supabaseConfigured}
+              supabaseConfigIssue={supabaseConfigIssue}
               mode={authTabMode}
               onChangeMode={setAuthTabMode}
               signingIn={signingIn}

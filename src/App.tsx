@@ -1,27 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
 import {
   FileText,
   Search,
@@ -40,15 +18,20 @@ import {
   HelpCircle,
   MailCheck,
   RefreshCw,
+  KeyRound,
 } from 'lucide-react';
 import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testFirestoreConnection,
-} from './lib/firebase';
+  articleToRow,
+  channelToRow,
+  getUserDisplayName,
+  initSupabase,
+  isSupabaseEmailConfirmed,
+  mapSupabaseAuthError,
+  rowToArticle,
+  rowToChannel,
+  rowToSchedule,
+  scheduleToRow,
+} from './lib/supabase';
 import { analyzeArticleSeo, computeWordCount, markdownToHtml, slugify } from './lib/seoAnalyzer';
 import type {
   AppThemeMode,
@@ -163,13 +146,18 @@ async function normalizeImageUrlForStorage(url: string): Promise<string> {
 }
 
 export default function App() {
+  const [supabaseClient, setSupabaseClient] = useState<SupabaseClient | null>(null);
+  const [supabaseConfigured, setSupabaseConfigured] = useState(true);
+  const [supabaseConfigIssue, setSupabaseConfigIssue] = useState<'' | 'postgres_uri' | 'invalid_url'>('');
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState('');
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [verificationNotice, setVerificationNotice] = useState('');
   const [checkingVerification, setCheckingVerification] = useState(false);
-  const [, setAuthTick] = useState(0);
 
   const [themeMode, setThemeMode] = useState<AppThemeMode>(() => {
     const saved = localStorage.getItem('lokapress_theme');
@@ -226,89 +214,136 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void testFirestoreConnection();
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-      if (currentUser) {
+    let active = true;
+    let unsubAuth: (() => void) | null = null;
+
+    void initSupabase().then(async ({ client, configured, issue }) => {
+      if (!active) return;
+      setSupabaseConfigured(configured);
+      setSupabaseConfigIssue(issue || '');
+      setSupabaseClient(client);
+
+      if (!client) {
+        setAuthReady(true);
+        return;
+      }
+
+      const { data } = await client.auth.getSession();
+      if (!active) return;
+      const initialUser = data.session?.user ?? null;
+      setUser(initialUser);
+      if (initialUser) {
         setDraftArticle((prev) =>
-          prev.ownerId === currentUser.uid ? prev : createEmptyArticle(currentUser.uid)
+          prev.ownerId === initialUser.id ? prev : createEmptyArticle(initialUser.id)
         );
       }
+      setAuthReady(true);
+
+      const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecoveryMode(true);
+        }
+        const nextUser = session?.user ?? null;
+        setUser(nextUser);
+        if (nextUser) {
+          setPendingConfirmationEmail('');
+          setDraftArticle((prev) =>
+            prev.ownerId === nextUser.id ? prev : createEmptyArticle(nextUser.id)
+          );
+        }
+      });
+
+      unsubAuth = () => listener.subscription.unsubscribe();
     });
-    return unsubscribe;
+
+    return () => {
+      active = false;
+      unsubAuth?.();
+    };
   }, []);
 
+  const refreshWorkspaceData = useCallback(
+    async (client: SupabaseClient, uid: string) => {
+      const [artRes, chRes, schRes] = await Promise.all([
+        client
+          .from('articles')
+          .select('*')
+          .eq('owner_id', uid)
+          .order('updated_at', { ascending: false })
+          .limit(50),
+        client.from('channels').select('*').eq('owner_id', uid).limit(30),
+        client
+          .from('scheduled_posts')
+          .select('*')
+          .eq('owner_id', uid)
+          .order('scheduled_for', { ascending: true })
+          .limit(50),
+      ]);
+
+      if (artRes.error) {
+        console.error('Supabase articles read error:', artRes.error.message);
+      } else if (artRes.data) {
+        setArticles(artRes.data.map((r) => rowToArticle(r as Record<string, unknown>)));
+      }
+
+      if (chRes.error) {
+        console.error('Supabase channels read error:', chRes.error.message);
+      } else if (chRes.data) {
+        setChannels(chRes.data.map((r) => rowToChannel(r as Record<string, unknown>)));
+      }
+
+      if (schRes.error) {
+        console.error('Supabase scheduled_posts read error:', schRes.error.message);
+      } else if (schRes.data) {
+        setScheduledPosts(schRes.data.map((r) => rowToSchedule(r as Record<string, unknown>)));
+      }
+    },
+    []
+  );
+
   useEffect(() => {
-    if (!authReady || !user?.uid) {
+    if (!authReady || !supabaseClient || !user?.id || !isSupabaseEmailConfirmed(user)) {
       setArticles([]);
       setChannels([]);
       setScheduledPosts([]);
       return;
     }
 
-    const uid = user.uid;
+    const uid = user.id;
+    void refreshWorkspaceData(supabaseClient, uid);
 
-    const articlesQuery = query(
-      collection(db, 'articles'),
-      where('ownerId', '==', uid),
-      limit(50)
-    );
-    const unsubArticles = onSnapshot(
-      articlesQuery,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          ...(d.data() as Omit<ArticleDoc, 'id'>),
-          id: d.id,
-        }));
-        setArticles(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'articles')
-    );
-
-    const channelsQuery = query(
-      collection(db, 'channels'),
-      where('ownerId', '==', uid),
-      limit(30)
-    );
-    const unsubChannels = onSnapshot(
-      channelsQuery,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          ...(d.data() as Omit<ChannelDoc, 'id'>),
-          id: d.id,
-        }));
-        setChannels(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'channels')
-    );
-
-    const scheduleQuery = query(
-      collection(db, 'scheduledPosts'),
-      where('ownerId', '==', uid),
-      limit(50)
-    );
-    const unsubSchedules = onSnapshot(
-      scheduleQuery,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({
-          ...(d.data() as Omit<ScheduledPostDoc, 'id'>),
-          id: d.id,
-        }));
-        setScheduledPosts(list);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'scheduledPosts')
-    );
+    const realtimeChannel = supabaseClient
+      .channel(`lokapress-${uid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'articles', filter: `owner_id=eq.${uid}` },
+        () => {
+          void refreshWorkspaceData(supabaseClient, uid);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'channels', filter: `owner_id=eq.${uid}` },
+        () => {
+          void refreshWorkspaceData(supabaseClient, uid);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'scheduled_posts', filter: `owner_id=eq.${uid}` },
+        () => {
+          void refreshWorkspaceData(supabaseClient, uid);
+        }
+      )
+      .subscribe();
 
     return () => {
-      unsubArticles();
-      unsubChannels();
-      unsubSchedules();
+      void supabaseClient.removeChannel(realtimeChannel);
     };
-  }, [authReady, user?.uid]);
+  }, [authReady, supabaseClient, user, refreshWorkspaceData]);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!supabaseClient || !user?.id) return;
     const pendingJobs = scheduledPosts.filter((j) => j.status === 'pending');
 
     for (const job of pendingJobs) {
@@ -346,23 +381,29 @@ export default function App() {
             executedAt: string;
           }>;
         };
+        let changed = false;
         for (const serverJob of data.jobs || []) {
           if (serverJob.status !== 'published' && serverJob.status !== 'failed') continue;
           const localJob = scheduledPosts.find((p) => p.id === serverJob.id);
           if (!localJob || localJob.status === serverJob.status) continue;
 
-          try {
-            await updateDoc(doc(db, 'scheduledPosts', localJob.id), {
+          const { error } = await supabaseClient
+            .from('scheduled_posts')
+            .update({
               status: serverJob.status,
-              remotePostId: (serverJob.remotePostId || '').slice(0, 200),
-              publishedUrl: (serverJob.publishedUrl || '').slice(0, 1000),
-              errorMessage: (serverJob.errorMessage || '').slice(0, 1000),
-              executedAt: (serverJob.executedAt || new Date().toISOString()).slice(0, 60),
-              updatedAt: serverTimestamp(),
-            });
-          } catch (err) {
-            handleFirestoreError(err, OperationType.UPDATE, `scheduledPosts/${localJob.id}`);
-          }
+              remote_post_id: (serverJob.remotePostId || '').slice(0, 200),
+              published_url: (serverJob.publishedUrl || '').slice(0, 1000),
+              error_message: (serverJob.errorMessage || '').slice(0, 1000),
+              executed_at: (serverJob.executedAt || new Date().toISOString()).slice(0, 60),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', localJob.id)
+            .eq('owner_id', user.id);
+
+          if (!error) changed = true;
+        }
+        if (changed) {
+          await refreshWorkspaceData(supabaseClient, user.id);
         }
       } catch {
         // Ignore transient poll error
@@ -370,41 +411,29 @@ export default function App() {
     }, 15000);
 
     return () => clearInterval(timer);
-  }, [user?.uid, scheduledPosts, articles, channels]);
+  }, [supabaseClient, user?.id, scheduledPosts, articles, channels, refreshWorkspaceData]);
 
-  const mapAuthError = (err: unknown): string => {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-      return 'Email atau kata sandi tidak sesuai. Periksa kembali atau gunakan Lupa Kata Sandi.';
+  const requireConfiguredClient = (): SupabaseClient => {
+    if (!supabaseClient) {
+      throw new Error(
+        'Konfigurasi Supabase (VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY) belum diatur pada environment.'
+      );
     }
-    if (msg.includes('auth/email-already-in-use')) {
-      return 'Alamat email ini sudah terdaftar. Silakan masuk atau atur ulang kata sandi.';
-    }
-    if (msg.includes('auth/weak-password')) {
-      return 'Kata sandi terlalu lemah. Gunakan minimal 6 karakter.';
-    }
-    if (msg.includes('auth/invalid-email')) {
-      return 'Format alamat email tidak valid.';
-    }
-    if (msg.includes('auth/too-many-requests')) {
-      return 'Terlalu banyak percobaan masuk. Tunggu beberapa menit sebelum mencoba lagi.';
-    }
-    if (msg.includes('auth/popup-closed-by-user')) {
-      return 'Jendela masuk Google ditutup sebelum proses selesai.';
-    }
-    if (msg.includes('auth/operation-not-allowed')) {
-      return 'Login Email & Sandi belum diaktifkan di Firebase Console. Silakan klik "Lanjutkan dengan Akun Google" di atas untuk langsung masuk.';
-    }
-    return msg || 'Terjadi kendala saat autentikasi. Coba lagi.';
+    return supabaseClient;
   };
 
-  const handleSignIn = async () => {
+  const handleSignInGoogle = async () => {
     setSigningIn(true);
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const client = requireConfiguredClient();
+      const { error } = await client.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) throw error;
     } catch (err) {
-      setAuthError(mapAuthError(err));
+      setAuthError(mapSupabaseAuthError(err));
     } finally {
       setSigningIn(false);
     }
@@ -414,9 +443,11 @@ export default function App() {
     setSigningIn(true);
     setAuthError('');
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      const client = requireConfiguredClient();
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
     } catch (err) {
-      setAuthError(mapAuthError(err));
+      setAuthError(mapSupabaseAuthError(err));
     } finally {
       setSigningIn(false);
     }
@@ -426,14 +457,22 @@ export default function App() {
     setSigningIn(true);
     setAuthError('');
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      if (name.trim()) {
-        await updateProfile(cred.user, { displayName: name.trim() });
+      const client = requireConfiguredClient();
+      const { data, error } = await client.auth.signUp({
+        email,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: { full_name: name.trim() },
+        },
+      });
+      if (error) throw error;
+      if (data.user && !data.session) {
+        setPendingConfirmationEmail(email);
+        setVerificationNotice(`Tautan konfirmasi telah dikirim ke ${email}.`);
       }
-      await sendEmailVerification(cred.user);
-      setVerificationNotice(`Email verifikasi telah dikirim ke ${email}.`);
     } catch (err) {
-      setAuthError(mapAuthError(err));
+      setAuthError(mapSupabaseAuthError(err));
     } finally {
       setSigningIn(false);
     }
@@ -443,57 +482,100 @@ export default function App() {
     setSigningIn(true);
     setAuthError('');
     try {
-      await sendPasswordResetEmail(auth, email);
+      const client = requireConfiguredClient();
+      const { error } = await client.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
     } catch (err) {
-      setAuthError(mapAuthError(err));
+      setAuthError(mapSupabaseAuthError(err));
       throw err;
     } finally {
       setSigningIn(false);
     }
   };
 
-  const handleResendVerification = async () => {
-    if (!auth.currentUser) return;
+  const handleUpdateRecoveredPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabaseClient) return;
+    if (newPasswordInput.length < 6) {
+      setVerificationNotice('Kata sandi baru minimal 6 karakter.');
+      return;
+    }
     setCheckingVerification(true);
     setVerificationNotice('');
     try {
-      await sendEmailVerification(auth.currentUser);
-      setVerificationNotice(`Tautan verifikasi baru dikirim ke ${auth.currentUser.email}.`);
+      const { error } = await supabaseClient.auth.updateUser({ password: newPasswordInput });
+      if (error) throw error;
+      setPasswordRecoveryMode(false);
+      setNewPasswordInput('');
+      showToast('Kata sandi berhasil diperbarui.');
     } catch (err) {
-      setVerificationNotice(mapAuthError(err));
+      setVerificationNotice(mapSupabaseAuthError(err));
+    } finally {
+      setCheckingVerification(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!supabaseClient) return;
+    const targetEmail = user?.email || pendingConfirmationEmail;
+    if (!targetEmail) return;
+
+    setCheckingVerification(true);
+    setVerificationNotice('');
+    try {
+      const { error } = await supabaseClient.auth.resend({
+        type: 'signup',
+        email: targetEmail,
+      });
+      if (error) throw error;
+      setVerificationNotice(`Tautan verifikasi baru telah dikirim ke ${targetEmail}.`);
+    } catch (err) {
+      setVerificationNotice(mapSupabaseAuthError(err));
     } finally {
       setCheckingVerification(false);
     }
   };
 
   const handleRefreshVerification = async () => {
-    if (!auth.currentUser) return;
+    if (!supabaseClient) return;
     setCheckingVerification(true);
     setVerificationNotice('');
     try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      const refreshed = auth.currentUser;
-      setUser(refreshed);
-      setAuthTick((c) => c + 1);
-      setVerificationNotice(
-        refreshed?.emailVerified
-          ? ''
-          : 'Status masih belum terverifikasi. Klik tautan pada email Anda terlebih dahulu.'
-      );
-      setCheckingVerification(false);
-      return;
+      const { data, error } = await supabaseClient.auth.getUser();
+      if (error) throw error;
+      if (data.user) {
+        setUser(data.user);
+        if (!isSupabaseEmailConfirmed(data.user)) {
+          setVerificationNotice('Status masih belum terverifikasi. Klik tautan konfirmasi di email Anda.');
+        } else {
+          setPendingConfirmationEmail('');
+        }
+      } else {
+        setVerificationNotice('Silakan klik tautan verifikasi di email Anda lalu masuk dengan email & kata sandi.');
+      }
     } catch (err) {
-      setVerificationNotice(mapAuthError(err));
+      setVerificationNotice(mapSupabaseAuthError(err));
     } finally {
       setCheckingVerification(false);
     }
   };
 
+  const handleSignOut = async () => {
+    setPendingConfirmationEmail('');
+    setPasswordRecoveryMode(false);
+    if (supabaseClient) {
+      await supabaseClient.auth.signOut();
+    }
+  };
+
   const handleSaveArticle = async (overrideArticle?: ArticleDoc): Promise<string | null> => {
-    if (!user?.uid) return null;
+    if (!supabaseClient || !user?.id) return null;
     const target = overrideArticle || draftArticle;
-    const cleanTitle = (target.title || target.focusKeyword || 'Artikel Tanpa Judul').trim().slice(0, 220);
+    const cleanTitle = (target.title || target.focusKeyword || 'Artikel Tanpa Judul')
+      .trim()
+      .slice(0, 220);
     const cleanSlug = (slugify(target.slug || cleanTitle) || `artikel-${Date.now()}`).slice(0, 220);
 
     setIsSavingArticle(true);
@@ -507,7 +589,7 @@ export default function App() {
 
       const normalized: ArticleDoc = {
         ...target,
-        ownerId: user.uid,
+        ownerId: user.id,
         title: cleanTitle,
         slug: cleanSlug,
         focusKeyword: (target.focusKeyword || '').slice(0, 120),
@@ -540,49 +622,18 @@ export default function App() {
       };
       normalized.seoScore = analyzeArticleSeo(normalized).score;
 
-      const exists = articles.some((a) => a.id === normalized.id);
-      const docRef = doc(db, 'articles', normalized.id);
+      const { error } = await supabaseClient
+        .from('articles')
+        .upsert(articleToRow(normalized), { onConflict: 'id' });
 
-      const mutableFields = {
-        title: normalized.title,
-        slug: normalized.slug,
-        focusKeyword: normalized.focusKeyword,
-        secondaryKeywords: normalized.secondaryKeywords,
-        metaTitle: normalized.metaTitle,
-        metaDescription: normalized.metaDescription,
-        excerpt: normalized.excerpt,
-        contentMarkdown: normalized.contentMarkdown,
-        contentHtml: normalized.contentHtml,
-        faqJsonLd: normalized.faqJsonLd,
-        featuredImageUrl: normalized.featuredImageUrl,
-        featuredImageAlt: normalized.featuredImageAlt,
-        language: normalized.language,
-        tone: normalized.tone,
-        wordCount: normalized.wordCount,
-        seoScore: normalized.seoScore,
-        workflowStage: normalized.workflowStage,
-        wordpressCategory: normalized.wordpressCategory,
-        wordpressTags: normalized.wordpressTags,
-        socialCaptions: normalized.socialCaptions,
-        pinterestPin: normalized.pinterestPin,
-        updatedAt: serverTimestamp(),
-      };
-
-      if (exists) {
-        await updateDoc(docRef, mutableFields);
-      } else {
-        await setDoc(docRef, {
-          ownerId: user.uid,
-          ...mutableFields,
-          createdAt: serverTimestamp(),
-        });
+      if (error) {
+        showToast(`Gagal menyimpan ke Supabase: ${error.message}`);
+        return null;
       }
 
       setDraftArticle(normalized);
+      await refreshWorkspaceData(supabaseClient, user.id);
       return normalized.id;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `articles/${target.id}`);
-      return null;
     } finally {
       setIsSavingArticle(false);
     }
@@ -591,114 +642,133 @@ export default function App() {
   const handleSaveChannel = async (
     channelInput: Omit<ChannelDoc, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> & { id?: string }
   ) => {
-    if (!user?.uid) return;
+    if (!supabaseClient || !user?.id) return;
     const channelId =
       channelInput.id || `ch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    try {
-      await setDoc(doc(db, 'channels', channelId), {
-        ownerId: user.uid,
-        platform: channelInput.platform,
-        label: channelInput.label.slice(0, 100),
-        endpointUrl: channelInput.endpointUrl.slice(0, 500),
-        username: channelInput.username.slice(0, 200),
-        credentialToken: channelInput.credentialToken.slice(0, 2000),
-        defaultBoardId: channelInput.defaultBoardId.slice(0, 120),
-        defaultBoardName: channelInput.defaultBoardName.slice(0, 150),
-        autoPublishStatus: channelInput.autoPublishStatus,
-        isConnected: channelInput.isConnected,
-        lastTestedAt: channelInput.lastTestedAt.slice(0, 60),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      showToast(`Kanal "${channelInput.label}" disimpan.`);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `channels/${channelId}`);
+
+    const docItem: ChannelDoc = {
+      id: channelId,
+      ownerId: user.id,
+      platform: channelInput.platform,
+      label: channelInput.label.slice(0, 100),
+      endpointUrl: channelInput.endpointUrl.slice(0, 500),
+      username: channelInput.username.slice(0, 200),
+      credentialToken: channelInput.credentialToken.slice(0, 2000),
+      defaultBoardId: channelInput.defaultBoardId.slice(0, 120),
+      defaultBoardName: channelInput.defaultBoardName.slice(0, 150),
+      autoPublishStatus: channelInput.autoPublishStatus,
+      isConnected: channelInput.isConnected,
+      lastTestedAt: channelInput.lastTestedAt.slice(0, 60),
+    };
+
+    const { error } = await supabaseClient
+      .from('channels')
+      .upsert(channelToRow(docItem), { onConflict: 'id' });
+
+    if (error) {
+      throw new Error(error.message);
     }
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast(`Kanal "${channelInput.label}" disimpan.`);
   };
 
   const handleUpdateChannelTestState = async (
     channelId: string,
     patch: { isConnected: boolean; lastTestedAt: string; defaultBoardId?: string; defaultBoardName?: string }
   ) => {
-    try {
-      await updateDoc(doc(db, 'channels', channelId), {
-        isConnected: patch.isConnected,
-        lastTestedAt: patch.lastTestedAt.slice(0, 60),
-        ...(patch.defaultBoardId !== undefined ? { defaultBoardId: patch.defaultBoardId.slice(0, 120) } : {}),
-        ...(patch.defaultBoardName !== undefined ? { defaultBoardName: patch.defaultBoardName.slice(0, 150) } : {}),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `channels/${channelId}`);
+    if (!supabaseClient || !user?.id) return;
+    const { error } = await supabaseClient
+      .from('channels')
+      .update({
+        is_connected: patch.isConnected,
+        last_tested_at: patch.lastTestedAt.slice(0, 60),
+        ...(patch.defaultBoardId !== undefined ? { default_board_id: patch.defaultBoardId.slice(0, 120) } : {}),
+        ...(patch.defaultBoardName !== undefined ? { default_board_name: patch.defaultBoardName.slice(0, 150) } : {}),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', channelId)
+      .eq('owner_id', user.id);
+
+    if (error) {
+      throw new Error(error.message);
     }
+    await refreshWorkspaceData(supabaseClient, user.id);
   };
 
   const handleDeleteChannel = async (channelId: string) => {
-    try {
-      await deleteDoc(doc(db, 'channels', channelId));
-      showToast('Kanal dihapus.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `channels/${channelId}`);
+    if (!supabaseClient || !user?.id) return;
+    const { error } = await supabaseClient
+      .from('channels')
+      .delete()
+      .eq('id', channelId)
+      .eq('owner_id', user.id);
+    if (error) {
+      throw new Error(error.message);
     }
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast('Kanal dihapus.');
   };
 
   const handleCreateSchedules = async (
     items: Array<{ article: ArticleDoc; channel: ChannelDoc; scheduledFor: string }>
   ) => {
-    if (!user?.uid) return;
+    if (!supabaseClient || !user?.id) return;
     for (const item of items) {
       const scheduleId = `sch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      try {
-        await setDoc(doc(db, 'scheduledPosts', scheduleId), {
-          ownerId: user.uid,
-          articleId: item.article.id,
-          articleTitle: item.article.title.slice(0, 220),
-          channelId: item.channel.id,
-          platform: item.channel.platform,
-          channelLabel: item.channel.label.slice(0, 100),
-          scheduledFor: item.scheduledFor.slice(0, 60),
-          status: 'pending',
-          payloadSummary: `${item.channel.platform} · ${item.article.slug}`.slice(0, 1000),
-          remotePostId: '',
-          publishedUrl: '',
-          errorMessage: '',
-          executedAt: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+      const scheduleDoc: ScheduledPostDoc = {
+        id: scheduleId,
+        ownerId: user.id,
+        articleId: item.article.id,
+        articleTitle: item.article.title.slice(0, 220),
+        channelId: item.channel.id,
+        platform: item.channel.platform,
+        channelLabel: item.channel.label.slice(0, 100),
+        scheduledFor: item.scheduledFor.slice(0, 60),
+        status: 'pending',
+        payloadSummary: `${item.channel.platform} · ${item.article.slug}`.slice(0, 1000),
+        remotePostId: '',
+        publishedUrl: '',
+        errorMessage: '',
+        executedAt: '',
+      };
 
-        await fetch('/api/scheduler/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: scheduleId,
-            scheduledFor: item.scheduledFor,
-            channel: item.channel,
-            article: item.article,
-          }),
-        });
-        registeredJobIdsRef.current.add(scheduleId);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `scheduledPosts/${scheduleId}`);
+      const { error } = await supabaseClient.from('scheduled_posts').insert(scheduleToRow(scheduleDoc));
+      if (error) {
+        throw new Error(error.message);
       }
+
+      await fetch('/api/scheduler/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: scheduleId,
+          scheduledFor: item.scheduledFor,
+          channel: item.channel,
+          article: item.article,
+        }),
+      });
+      registeredJobIdsRef.current.add(scheduleId);
     }
+    await refreshWorkspaceData(supabaseClient, user.id);
   };
 
   const handleExecuteScheduleNow = async (job: ScheduledPostDoc) => {
+    if (!supabaseClient || !user?.id) return;
     const article = articles.find((a) => a.id === job.articleId);
     const channel = channels.find((c) => c.id === job.channelId);
     if (!article || !channel) {
       throw new Error('Artikel atau kanal untuk jadwal ini tidak ditemukan.');
     }
 
-    await updateDoc(doc(db, 'scheduledPosts', job.id), {
-      status: 'processing',
-      remotePostId: job.remotePostId || '',
-      publishedUrl: job.publishedUrl || '',
-      errorMessage: '',
-      executedAt: job.executedAt || '',
-      updatedAt: serverTimestamp(),
-    });
+    await supabaseClient
+      .from('scheduled_posts')
+      .update({
+        status: 'processing',
+        error_message: '',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', job.id)
+      .eq('owner_id', user.id);
 
     try {
       const res = await fetch('/api/publish/execute', {
@@ -711,24 +781,34 @@ export default function App() {
         throw new Error(data.error || 'Publikasi gagal.');
       }
 
-      await updateDoc(doc(db, 'scheduledPosts', job.id), {
-        status: 'published',
-        remotePostId: String(data.remotePostId || '').slice(0, 200),
-        publishedUrl: String(data.publishedUrl || '').slice(0, 1000),
-        errorMessage: '',
-        executedAt: String(data.executedAt || new Date().toISOString()).slice(0, 60),
-        updatedAt: serverTimestamp(),
-      });
+      await supabaseClient
+        .from('scheduled_posts')
+        .update({
+          status: 'published',
+          remote_post_id: String(data.remotePostId || '').slice(0, 200),
+          published_url: String(data.publishedUrl || '').slice(0, 1000),
+          error_message: '',
+          executed_at: String(data.executedAt || new Date().toISOString()).slice(0, 60),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', job.id)
+        .eq('owner_id', user.id);
+      await refreshWorkspaceData(supabaseClient, user.id);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Eksekusi publikasi gagal.';
-      await updateDoc(doc(db, 'scheduledPosts', job.id), {
-        status: 'failed',
-        remotePostId: '',
-        publishedUrl: '',
-        errorMessage: msg.slice(0, 1000),
-        executedAt: new Date().toISOString().slice(0, 60),
-        updatedAt: serverTimestamp(),
-      });
+      await supabaseClient
+        .from('scheduled_posts')
+        .update({
+          status: 'failed',
+          remote_post_id: '',
+          published_url: '',
+          error_message: msg.slice(0, 1000),
+          executed_at: new Date().toISOString().slice(0, 60),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', job.id)
+        .eq('owner_id', user.id);
+      await refreshWorkspaceData(supabaseClient, user.id);
       throw err;
     }
   };
@@ -744,10 +824,11 @@ export default function App() {
       throw new Error(data.error || 'Gagal menerbitkan ke WordPress.');
     }
 
-    if (user?.uid) {
+    if (supabaseClient && user?.id) {
       const logId = `sch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await setDoc(doc(db, 'scheduledPosts', logId), {
-        ownerId: user.uid,
+      const scheduleDoc: ScheduledPostDoc = {
+        id: logId,
+        ownerId: user.id,
         articleId: article.id,
         articleTitle: article.title.slice(0, 220),
         channelId: channel.id,
@@ -760,63 +841,67 @@ export default function App() {
         publishedUrl: String(data.publishedUrl || '').slice(0, 1000),
         errorMessage: '',
         executedAt: String(data.executedAt || new Date().toISOString()).slice(0, 60),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      };
+      await supabaseClient.from('scheduled_posts').insert(scheduleToRow(scheduleDoc));
+      await refreshWorkspaceData(supabaseClient, user.id);
     }
   };
 
   const handleCancelSchedule = async (jobId: string) => {
-    try {
-      await updateDoc(doc(db, 'scheduledPosts', jobId), {
-        status: 'cancelled',
-        updatedAt: serverTimestamp(),
-      });
-      await fetch(`/api/scheduler/jobs/${jobId}`, { method: 'DELETE' });
-      showToast('Jadwal publikasi dibatalkan.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `scheduledPosts/${jobId}`);
-    }
+    if (!supabaseClient || !user?.id) return;
+    await supabaseClient
+      .from('scheduled_posts')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('id', jobId)
+      .eq('owner_id', user.id);
+    await fetch(`/api/scheduler/jobs/${jobId}`, { method: 'DELETE' });
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast('Jadwal publikasi dibatalkan.');
   };
 
   const handleRetrySchedule = async (job: ScheduledPostDoc, newTime: string) => {
-    try {
-      await updateDoc(doc(db, 'scheduledPosts', job.id), {
-        scheduledFor: newTime.slice(0, 60),
+    if (!supabaseClient || !user?.id) return;
+    await supabaseClient
+      .from('scheduled_posts')
+      .update({
+        scheduled_for: newTime.slice(0, 60),
         status: 'pending',
-        payloadSummary: job.payloadSummary,
-        errorMessage: '',
-        updatedAt: serverTimestamp(),
-      });
-      registeredJobIdsRef.current.delete(job.id);
-      showToast('Jadwal dimasukkan kembali ke antrean.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `scheduledPosts/${job.id}`);
-    }
+        error_message: '',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', job.id)
+      .eq('owner_id', user.id);
+    registeredJobIdsRef.current.delete(job.id);
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast('Jadwal dimasukkan kembali ke antrean.');
   };
 
   const handleArchiveArticle = async (article: ArticleDoc) => {
-    try {
-      await updateDoc(doc(db, 'articles', article.id), {
-        workflowStage: 'archived' as WorkflowStage,
-        updatedAt: serverTimestamp(),
-      });
-      showToast('Artikel diarsipkan.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `articles/${article.id}`);
-    }
+    if (!supabaseClient || !user?.id) return;
+    await supabaseClient
+      .from('articles')
+      .update({
+        workflow_stage: 'archived' as WorkflowStage,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', article.id)
+      .eq('owner_id', user.id);
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast('Artikel diarsipkan.');
   };
 
   const handleDeleteArticle = async (articleId: string) => {
-    try {
-      await deleteDoc(doc(db, 'articles', articleId));
-      if (draftArticle.id === articleId && user?.uid) {
-        setDraftArticle(createEmptyArticle(user.uid));
-      }
-      showToast('Artikel dihapus dari pustaka.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `articles/${articleId}`);
+    if (!supabaseClient || !user?.id) return;
+    await supabaseClient
+      .from('articles')
+      .delete()
+      .eq('id', articleId)
+      .eq('owner_id', user.id);
+    if (draftArticle.id === articleId) {
+      setDraftArticle(createEmptyArticle(user.id));
     }
+    await refreshWorkspaceData(supabaseClient, user.id);
+    showToast('Artikel dihapus dari pustaka.');
   };
 
   const navItems = useMemo(
@@ -906,25 +991,50 @@ export default function App() {
     );
   }
 
-  if (!user) {
+  if (passwordRecoveryMode && user) {
     return (
-      <LandingPage
-        themeMode={themeMode}
-        onChangeTheme={setThemeMode}
-        fontStyle={fontStyle}
-        onChangeFontStyle={setFontStyle}
-        signingIn={signingIn}
-        authError={authError}
-        onClearAuthError={() => setAuthError('')}
-        onGoogleAuth={handleSignIn}
-        onEmailSignIn={handleEmailSignIn}
-        onEmailRegister={handleEmailRegister}
-        onPasswordReset={handlePasswordReset}
-      />
+      <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <form
+          onSubmit={handleUpdateRecoveredPassword}
+          className="w-full max-w-md theme-surface bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-7 space-y-4 shadow-sm"
+        >
+          <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 inline-flex items-center justify-center">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold font-display text-slate-900 dark:text-slate-100">
+              Buat Kata Sandi Baru
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Masukkan kata sandi baru untuk akun <strong>{user.email}</strong>.
+            </p>
+          </div>
+          <input
+            type="password"
+            value={newPasswordInput}
+            onChange={(e) => setNewPasswordInput(e.target.value)}
+            placeholder="Minimal 6 karakter"
+            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-700"
+          />
+          {verificationNotice && (
+            <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 rounded-lg px-3.5 py-2">
+              {verificationNotice}
+            </div>
+          )}
+          <button
+            type="submit"
+            disabled={checkingVerification}
+            className="w-full py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+          >
+            {checkingVerification ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+          </button>
+        </form>
+      </div>
     );
   }
 
-  if (!user.emailVerified) {
+  if (pendingConfirmationEmail || (user && !isSupabaseEmailConfirmed(user))) {
+    const targetEmail = user?.email || pendingConfirmationEmail;
     return (
       <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex flex-col">
         <header className="h-16 px-6 lg:px-10 theme-surface bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -936,11 +1046,11 @@ export default function App() {
           </div>
           <button
             type="button"
-            onClick={() => signOut(auth)}
+            onClick={handleSignOut}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Keluar
+            Kembali
           </button>
         </header>
 
@@ -952,10 +1062,10 @@ export default function App() {
 
             <div className="space-y-2">
               <h1 className="text-xl font-bold font-display text-slate-900 dark:text-slate-100">
-                Verifikasi alamat email Anda untuk mengaktifkan Cloud Workspace
+                Konfirmasi email Anda untuk masuk ke Supabase Workspace
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Kami telah mengirim tautan konfirmasi ke <strong>{user.email}</strong>. Aturan keamanan database membutuhkan email terverifikasi agar artikel, kredensial WordPress, dan jadwal posting Anda tersimpan aman.
+                Tautan konfirmasi telah dikirim ke <strong>{targetEmail}</strong>. Klik tautan di email Anda agar akun aktif dan siap menyimpan artikel ke database Supabase.
               </p>
             </div>
 
@@ -977,7 +1087,7 @@ export default function App() {
                 ) : (
                   <RefreshCw className="w-4 h-4" />
                 )}
-                <span>Saya Sudah Klik Tautan Verifikasi (Muat Ulang)</span>
+                <span>Saya Sudah Klik Tautan Konfirmasi (Muat Ulang)</span>
               </button>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -991,17 +1101,36 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSignIn}
-                  disabled={signingIn}
+                  onClick={handleSignOut}
                   className="px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
                 >
-                  Masuk Instan via Google
+                  Masuk ke Halaman Login
                 </button>
               </div>
             </div>
           </div>
         </main>
       </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LandingPage
+        supabaseConfigured={supabaseConfigured}
+        supabaseConfigIssue={supabaseConfigIssue}
+        themeMode={themeMode}
+        onChangeTheme={setThemeMode}
+        fontStyle={fontStyle}
+        onChangeFontStyle={setFontStyle}
+        signingIn={signingIn}
+        authError={authError}
+        onClearAuthError={() => setAuthError('')}
+        onGoogleAuth={handleSignInGoogle}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailRegister={handleEmailRegister}
+        onPasswordReset={handlePasswordReset}
+      />
     );
   }
 
@@ -1080,13 +1209,13 @@ export default function App() {
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
           <div className="text-xs">
             <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
-              {user.displayName || 'Editor'}
+              {getUserDisplayName(user)}
             </div>
             <div className="text-slate-500 dark:text-slate-400 truncate">{user.email}</div>
           </div>
           <button
             type="button"
-            onClick={() => signOut(auth)}
+            onClick={handleSignOut}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -1156,7 +1285,7 @@ export default function App() {
             <div className="p-4 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => signOut(auth)}
+                onClick={handleSignOut}
                 className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-lg"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -1201,7 +1330,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                setDraftArticle(createEmptyArticle(user.uid));
+                setDraftArticle(createEmptyArticle(user.id));
                 setActiveView('studio');
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
@@ -1239,7 +1368,7 @@ export default function App() {
           {activeView === 'research' && (
             <KeywordResearchView
               onSelectForArticle={(payload) => {
-                const fresh = createEmptyArticle(user.uid);
+                const fresh = createEmptyArticle(user.id);
                 setDraftArticle({
                   ...fresh,
                   title: payload.topic,
@@ -1290,7 +1419,7 @@ export default function App() {
               onArchiveArticle={handleArchiveArticle}
               onDeleteArticle={handleDeleteArticle}
               onNewArticle={() => {
-                setDraftArticle(createEmptyArticle(user.uid));
+                setDraftArticle(createEmptyArticle(user.id));
                 setActiveView('studio');
               }}
             />
