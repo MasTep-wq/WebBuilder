@@ -11,7 +11,7 @@ const MEDIA_DIR = '/tmp/lokapress-media';
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT ?? 3000);
 
 app.use(express.json({ limit: '15mb' }));
 
