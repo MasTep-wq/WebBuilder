@@ -1,0 +1,298 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringList(list, maxItems) {
+      return list is list
+        && list.size() <= maxItems
+        && (list.size() == 0 || (list[0] is string && list[0].size() <= 120));
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'defaultLanguage', 'defaultTone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'defaultLanguage', 'defaultTone', 'brandVoice', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isString(data.displayName, 1, 120)
+        && data.defaultLanguage in ['id', 'en']
+        && isString(data.defaultTone, 1, 60)
+        && (!('brandVoice' in data) || isString(data.brandVoice, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialCaptions(captions) {
+      return captions is map
+        && captions.keys().hasAll(['instagram', 'twitter', 'linkedin', 'facebook'])
+        && captions.keys().hasOnly(['instagram', 'twitter', 'linkedin', 'facebook'])
+        && isString(captions.instagram, 0, 3000)
+        && isString(captions.twitter, 0, 1500)
+        && isString(captions.linkedin, 0, 3500)
+        && isString(captions.facebook, 0, 3000);
+    }
+
+    function isValidPinterestPin(pin) {
+      return pin is map
+        && pin.keys().hasAll(['title', 'description', 'boardName', 'overlayHeadline', 'imageUrl'])
+        && pin.keys().hasOnly(['title', 'description', 'boardName', 'overlayHeadline', 'imageUrl'])
+        && isString(pin.title, 0, 140)
+        && isString(pin.description, 0, 800)
+        && isString(pin.boardName, 0, 140)
+        && isString(pin.overlayHeadline, 0, 120)
+        && isString(pin.imageUrl, 0, 2500);
+    }
+
+    function isValidArticle(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'slug', 'focusKeyword', 'secondaryKeywords',
+          'metaTitle', 'metaDescription', 'excerpt', 'contentMarkdown', 'contentHtml',
+          'faqJsonLd', 'featuredImageUrl', 'featuredImageAlt', 'language', 'tone',
+          'wordCount', 'seoScore', 'workflowStage', 'wordpressCategory', 'wordpressTags',
+          'socialCaptions', 'pinterestPin', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'slug', 'focusKeyword', 'secondaryKeywords',
+          'metaTitle', 'metaDescription', 'excerpt', 'contentMarkdown', 'contentHtml',
+          'faqJsonLd', 'featuredImageUrl', 'featuredImageAlt', 'language', 'tone',
+          'wordCount', 'seoScore', 'workflowStage', 'wordpressCategory', 'wordpressTags',
+          'socialCaptions', 'pinterestPin', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isString(data.title, 1, 220)
+        && isString(data.slug, 1, 220)
+        && isString(data.focusKeyword, 0, 120)
+        && isStringList(data.secondaryKeywords, 15)
+        && isString(data.metaTitle, 0, 160)
+        && isString(data.metaDescription, 0, 360)
+        && isString(data.excerpt, 0, 600)
+        && isString(data.contentMarkdown, 0, 120000)
+        && isString(data.contentHtml, 0, 180000)
+        && isString(data.faqJsonLd, 0, 25000)
+        && isString(data.featuredImageUrl, 0, 2500)
+        && isString(data.featuredImageAlt, 0, 300)
+        && data.language in ['id', 'en']
+        && isString(data.tone, 1, 60)
+        && data.wordCount is number && data.wordCount >= 0 && data.wordCount <= 50000
+        && data.seoScore is number && data.seoScore >= 0 && data.seoScore <= 100
+        && data.workflowStage in ['draft', 'ready', 'archived']
+        && isString(data.wordpressCategory, 0, 120)
+        && isStringList(data.wordpressTags, 15)
+        && isValidSocialCaptions(data.socialCaptions)
+        && isValidPinterestPin(data.pinterestPin)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data) {
+      return data.keys().hasAll([
+          'ownerId', 'platform', 'label', 'endpointUrl', 'username',
+          'credentialToken', 'defaultBoardId', 'defaultBoardName',
+          'autoPublishStatus', 'isConnected', 'lastTestedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'platform', 'label', 'endpointUrl', 'username',
+          'credentialToken', 'defaultBoardId', 'defaultBoardName',
+          'autoPublishStatus', 'isConnected', 'lastTestedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.platform in ['wordpress', 'pinterest', 'instagram', 'facebook', 'twitter', 'linkedin', 'webhook']
+        && isString(data.label, 1, 100)
+        && isString(data.endpointUrl, 0, 500)
+        && isString(data.username, 0, 200)
+        && isString(data.credentialToken, 0, 2000)
+        && isString(data.defaultBoardId, 0, 120)
+        && isString(data.defaultBoardName, 0, 150)
+        && data.autoPublishStatus in ['publish', 'draft', 'future']
+        && data.isConnected is bool
+        && isString(data.lastTestedAt, 0, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledPost(data) {
+      return data.keys().hasAll([
+          'ownerId', 'articleId', 'articleTitle', 'channelId', 'platform',
+          'channelLabel', 'scheduledFor', 'status', 'payloadSummary',
+          'remotePostId', 'publishedUrl', 'errorMessage', 'executedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'articleId', 'articleTitle', 'channelId', 'platform',
+          'channelLabel', 'scheduledFor', 'status', 'payloadSummary',
+          'remotePostId', 'publishedUrl', 'errorMessage', 'executedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.articleId)
+        && isString(data.articleTitle, 1, 220)
+        && isValidId(data.channelId)
+        && data.platform in ['wordpress', 'pinterest', 'instagram', 'facebook', 'twitter', 'linkedin', 'webhook']
+        && isString(data.channelLabel, 1, 100)
+        && isString(data.scheduledFor, 1, 60)
+        && data.status in ['pending', 'processing', 'published', 'failed', 'cancelled']
+        && isString(data.payloadSummary, 0, 1000)
+        && isString(data.remotePostId, 0, 200)
+        && isString(data.publishedUrl, 0, 1000)
+        && isString(data.errorMessage, 0, 1000)
+        && isString(data.executedAt, 0, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // /users/{userId}
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserSettings(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserSettings(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'defaultLanguage', 'defaultTone', 'brandVoice', 'updatedAt'
+        ]);
+      allow delete: if isVerified() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // /articles/{articleId}
+    match /articles/{articleId} {
+      allow get: if isSignedIn() && isValidId(articleId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(articleId)
+        && isValidArticle(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(articleId)
+        && existing().ownerId == request.auth.uid
+        && existing().workflowStage != 'archived'
+        && isValidArticle(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'focusKeyword', 'secondaryKeywords',
+            'metaTitle', 'metaDescription', 'excerpt', 'contentMarkdown', 'contentHtml',
+            'faqJsonLd', 'featuredImageUrl', 'featuredImageAlt', 'language', 'tone',
+            'wordCount', 'seoScore', 'workflowStage', 'wordpressCategory', 'wordpressTags',
+            'socialCaptions', 'pinterestPin', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(articleId) && existing().ownerId == request.auth.uid;
+    }
+
+    // /channels/{channelId}
+    match /channels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(channelId)
+        && isValidChannel(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(channelId)
+        && existing().ownerId == request.auth.uid
+        && isValidChannel(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'endpointUrl', 'username', 'credentialToken',
+            'defaultBoardId', 'defaultBoardName', 'autoPublishStatus',
+            'isConnected', 'lastTestedAt', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(channelId) && existing().ownerId == request.auth.uid;
+    }
+
+    // /scheduledPosts/{scheduleId}
+    match /scheduledPosts/{scheduleId} {
+      allow get: if isSignedIn() && isValidId(scheduleId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(scheduleId)
+        && isValidScheduledPost(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/articles/$(incoming().articleId))
+        && get(/databases/$(database)/documents/articles/$(incoming().articleId)).data.ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/channels/$(incoming().channelId))
+        && get(/databases/$(database)/documents/channels/$(incoming().channelId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified()
+        && isValidId(scheduleId)
+        && existing().ownerId == request.auth.uid
+        && !(existing().status in ['published', 'cancelled'])
+        && isValidScheduledPost(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().articleId == existing().articleId
+        && incoming().channelId == existing().channelId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Reschedule or retry
+          (incoming().status == 'pending' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'scheduledFor', 'status', 'payloadSummary', 'errorMessage', 'updatedAt'
+          ]))
+          ||
+          // Action 2: Mark processing / execution result
+          (incoming().status in ['processing', 'published', 'failed'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'remotePostId', 'publishedUrl', 'errorMessage', 'executedAt', 'updatedAt'
+          ]))
+          ||
+          // Action 3: Cancel scheduled job
+          (incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerified() && isValidId(scheduleId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

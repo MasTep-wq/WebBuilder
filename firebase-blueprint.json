@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Pengaturan preferensi editorial milik pengguna.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "defaultLanguage": {
+          "type": "string",
+          "enum": ["id", "en"]
+        },
+        "defaultTone": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "brandVoice": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "defaultLanguage", "defaultTone", "createdAt", "updatedAt"]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Artikel SEO lengkap beserta metadata, JSON-LD, dan turunan konten media sosial serta Pinterest.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "focusKeyword": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "secondaryKeywords": {
+          "type": "array",
+          "description": "Maksimal 15 kata kunci sekunder"
+        },
+        "metaTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "metaDescription": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "contentMarkdown": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "contentHtml": {
+          "type": "string",
+          "maxLength": 180000
+        },
+        "faqJsonLd": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "featuredImageUrl": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "featuredImageAlt": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "language": {
+          "type": "string",
+          "enum": ["id", "en"]
+        },
+        "tone": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "wordCount": {
+          "type": "number"
+        },
+        "seoScore": {
+          "type": "number"
+        },
+        "workflowStage": {
+          "type": "string",
+          "enum": ["draft", "ready", "archived"]
+        },
+        "wordpressCategory": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "wordpressTags": {
+          "type": "array",
+          "description": "Maksimal 15 tag WordPress"
+        },
+        "socialCaptions": {
+          "type": "object",
+          "properties": {
+            "instagram": { "type": "string", "maxLength": 3000 },
+            "twitter": { "type": "string", "maxLength": 1500 },
+            "linkedin": { "type": "string", "maxLength": 3500 },
+            "facebook": { "type": "string", "maxLength": 3000 }
+          }
+        },
+        "pinterestPin": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string", "maxLength": 140 },
+            "description": { "type": "string", "maxLength": 800 },
+            "boardName": { "type": "string", "maxLength": 140 },
+            "overlayHeadline": { "type": "string", "maxLength": 120 },
+            "imageUrl": { "type": "string", "maxLength": 2500 }
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "slug",
+        "focusKeyword",
+        "secondaryKeywords",
+        "metaTitle",
+        "metaDescription",
+        "excerpt",
+        "contentMarkdown",
+        "contentHtml",
+        "faqJsonLd",
+        "featuredImageUrl",
+        "featuredImageAlt",
+        "language",
+        "tone",
+        "wordCount",
+        "seoScore",
+        "workflowStage",
+        "wordpressCategory",
+        "wordpressTags",
+        "socialCaptions",
+        "pinterestPin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "Konfigurasi kanal publikasi terhubung (WordPress, Pinterest, Media Sosial, Webhook).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["wordpress", "pinterest", "instagram", "facebook", "twitter", "linkedin", "webhook"]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "endpointUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "credentialToken": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "defaultBoardId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "defaultBoardName": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "autoPublishStatus": {
+          "type": "string",
+          "enum": ["publish", "draft", "future"]
+        },
+        "isConnected": {
+          "type": "boolean"
+        },
+        "lastTestedAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "platform",
+        "label",
+        "endpointUrl",
+        "username",
+        "credentialToken",
+        "defaultBoardId",
+        "defaultBoardName",
+        "autoPublishStatus",
+        "isConnected",
+        "lastTestedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduledPost": {
+      "title": "ScheduledPost",
+      "description": "Antrean dan riwayat penjadwalan publikasi artikel ke WordPress, media sosial, dan Pinterest.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "articleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "articleTitle": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "channelId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["wordpress", "pinterest", "instagram", "facebook", "twitter", "linkedin", "webhook"]
+        },
+        "channelLabel": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "scheduledFor": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "processing", "published", "failed", "cancelled"]
+        },
+        "payloadSummary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "remotePostId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "publishedUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "executedAt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "articleId",
+        "articleTitle",
+        "channelId",
+        "platform",
+        "channelLabel",
+        "scheduledFor",
+        "status",
+        "payloadSummary",
+        "remotePostId",
+        "publishedUrl",
+        "errorMessage",
+        "executedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Pengaturan preferensi editorial pribadi milik pengguna."
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Koleksi artikel SEO dan turunan konten sosial/Pinterest milik pengguna."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Konfigurasi kanal publikasi (WordPress, Pinterest, Media Sosial, Webhook) milik pengguna."
+    },
+    "/scheduledPosts/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ScheduledPost" },
+      "description": "Antrean dan riwayat penjadwalan publikasi otomatis."
+    }
+  }
+}

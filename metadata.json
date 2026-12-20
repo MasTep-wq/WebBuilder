@@ -1,0 +1,8 @@
+{
+  "name": "LokaPress Studio",
+  "description": "Platform pembuatan artikel otomatis berbasis AI dengan optimasi SEO menyeluruh serta penjadwalan publikasi ke WordPress, media sosial, dan Pinterest.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
