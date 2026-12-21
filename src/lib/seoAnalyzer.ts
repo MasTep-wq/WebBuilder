@@ -1,4 +1,4 @@
-import type { ArticleDoc, SeoAuditResult, SeoCheckItem } from '../types/studio';
+import type { ArticleDoc, BlogReaderLayoutId, SeoAuditResult, SeoCheckItem } from '../types/studio';
 
 export function slugify(text: string): string {
   return text
@@ -386,4 +386,141 @@ export function analyzeArticleSeo(article: Pick<
     checks,
     failingDescriptions,
   };
+}
+
+export interface GenerateBlogHtmlOptions {
+  layout: BlogReaderLayoutId;
+  includeTitle: boolean;
+  includeFeaturedImage: boolean;
+  includeExcerpt: boolean;
+  includeStyleTag: boolean;
+  includeJsonLd: boolean;
+  originUrl?: string;
+}
+
+function resolveExternalMediaUrl(url: string, originUrl?: string): string {
+  const clean = (url || '').trim();
+  if (!clean) return '';
+  if (/^javascript:/i.test(clean)) return '';
+  if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('data:image/')) {
+    return clean;
+  }
+  if (clean.startsWith('/') && originUrl) {
+    return `${originUrl.replace(/\/+$/, '')}${clean}`;
+  }
+  return clean;
+}
+
+function absolutizeRelativeMediaUrlsInHtml(html: string, originUrl?: string): string {
+  if (!originUrl) return html;
+  const base = originUrl.replace(/\/+$/, '');
+  return html.replace(/src="(\/(?:api\/media|src\/assets)\/[^"]+)"/g, (_m, rel) => {
+    return `src="${escapeHtmlAttr(`${base}${rel}`)}"`;
+  });
+}
+
+function extractBodyH2Headings(markdown: string): string[] {
+  const matches = markdown.match(/^##\s+(.+)$/gm) || [];
+  return matches
+    .map((m) => m.replace(/^##\s+/, '').trim())
+    .filter((h) => !/faq|pertanyaan yang sering/i.test(h));
+}
+
+export function generateCompleteBlogHtml(
+  article: ArticleDoc,
+  options: GenerateBlogHtmlOptions
+): string {
+  const origin = options.originUrl || '';
+  const bodyRaw = article.contentHtml || markdownToHtml(article.contentMarkdown || '');
+  const bodyHtml = absolutizeRelativeMediaUrlsInHtml(bodyRaw, origin);
+  const coverUrl = resolveExternalMediaUrl(article.featuredImageUrl, origin);
+  const coverAlt = escapeHtmlAttr(article.featuredImageAlt || article.title || 'Gambar sampul artikel');
+  const safeTitle = escapeHtmlAttr(article.title || 'Judul Artikel');
+  const safeExcerpt = escapeHtmlAttr(article.excerpt || '');
+  const safeCategory = escapeHtmlAttr(article.wordpressCategory || 'Artikel');
+  const headings = extractBodyH2Headings(article.contentMarkdown || '').slice(0, 6);
+
+  const scopedStyles = options.includeStyleTag
+    ? `<style>
+  .lp-article{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1e293b;line-height:1.78;max-width:${
+    options.layout === 'minimal' ? '64ch' : '780px'
+  };margin:0 auto;font-size:16px}
+  .lp-article .lp-header{margin-bottom:24px;padding-bottom:18px;border-bottom:1px solid #e2e8f0;${
+    options.layout === 'minimal' ? 'text-align:center;' : ''
+  }}
+  .lp-article .lp-cat{font-size:12px;font-weight:700;color:#0f766e;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px}
+  .lp-article h1.lp-title{font-size:2em;line-height:1.22;font-weight:800;color:#0f172a;margin:0 0 10px}
+  .lp-article .lp-excerpt{font-size:1.05em;color:#475569;margin:0;line-height:1.6}
+  .lp-article figure.lp-cover,.lp-article figure.article-figure{margin:24px 0;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc}
+  .lp-article figure.lp-cover img,.lp-article figure.article-figure img{width:100%;height:auto;max-height:460px;object-fit:cover;display:block}
+  .lp-article figcaption{padding:10px 14px;font-size:13px;color:#475569;border-top:1px solid #e2e8f0}
+  .lp-article h2{font-size:1.45em;font-weight:700;color:#0f172a;margin:28px 0 12px;line-height:1.3}
+  .lp-article h3{font-size:1.18em;font-weight:600;color:#1e293b;margin:20px 0 8px}
+  .lp-article p{margin:0 0 16px}
+  .lp-article ul,.lp-article ol{margin:0 0 16px;padding-left:24px}
+  .lp-article li{margin-bottom:6px}
+  .lp-article blockquote{margin:20px 0;padding:14px 18px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#334155}
+  .lp-article table{width:100%;border-collapse:collapse;margin:20px 0;font-size:14px}
+  .lp-article th,.lp-article td{border:1px solid #e2e8f0;padding:10px 12px;text-align:left}
+  .lp-article th{background:#f1f5f9;font-weight:700;color:#0f172a}
+  .lp-article .lp-toc{margin:20px 0;padding:16px 20px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}
+  .lp-article .lp-toc-title{font-weight:700;font-size:14px;margin-bottom:8px;color:#0f172a}
+  .lp-article.lp-layout-magazine .lp-body>p:first-of-type::first-letter{float:left;font-size:2.9em;line-height:.88;font-weight:700;margin-right:10px;color:#0f766e}
+  .lp-article.lp-layout-magazine blockquote{text-align:center;font-style:italic;background:#f0fdfa;border-color:#99f6e4}
+  .lp-article.lp-layout-digest h2{padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0}
+  .lp-article.lp-layout-minimal figure.lp-cover,.lp-article.lp-layout-minimal figure.article-figure{border:none;background:transparent}
+  .lp-article.lp-layout-minimal figcaption{border-top:none;text-align:center}
+</style>`
+    : '';
+
+  const parts: string[] = [];
+  if (scopedStyles) parts.push(scopedStyles);
+
+  parts.push(`<article class="lp-article lp-layout-${options.layout}">`);
+
+  if (options.includeTitle || (options.includeExcerpt && safeExcerpt)) {
+    parts.push('  <header class="lp-header">');
+    if (safeCategory) {
+      parts.push(`    <div class="lp-cat">${safeCategory}</div>`);
+    }
+    if (options.includeTitle && article.title.trim()) {
+      parts.push(`    <h1 class="lp-title">${safeTitle}</h1>`);
+    }
+    if (options.includeExcerpt && safeExcerpt) {
+      parts.push(`    <p class="lp-excerpt">${safeExcerpt}</p>`);
+    }
+    parts.push('  </header>');
+  }
+
+  if (options.includeFeaturedImage && coverUrl) {
+    parts.push('  <figure class="lp-cover">');
+    parts.push(
+      `    <img src="${escapeHtmlAttr(coverUrl)}" alt="${coverAlt}" loading="eager" referrerpolicy="no-referrer" />`
+    );
+    if (article.featuredImageAlt.trim()) {
+      parts.push(`    <figcaption>${coverAlt}</figcaption>`);
+    }
+    parts.push('  </figure>');
+  }
+
+  if (options.layout === 'digest' && headings.length >= 2) {
+    parts.push('  <div class="lp-toc">');
+    parts.push('    <div class="lp-toc-title">Poin Bahasan Artikel</div>');
+    parts.push('    <ol>');
+    for (const h of headings) {
+      parts.push(`      <li>${escapeHtmlAttr(h)}</li>`);
+    }
+    parts.push('    </ol>');
+    parts.push('  </div>');
+  }
+
+  parts.push(`  <div class="lp-body">\n${bodyHtml}\n  </div>`);
+  parts.push('</article>');
+
+  if (options.includeJsonLd && article.faqJsonLd.trim()) {
+    const safeJsonLd = article.faqJsonLd.trim().replace(/<\/script/gi, '<\\/script');
+    parts.push(`<script type="application/ld+json">\n${safeJsonLd}\n</script>`);
+  }
+
+  return parts.join('\n');
 }

@@ -21,6 +21,8 @@ import {
   LayoutTemplate,
   Images,
   Plus,
+  Download,
+  X,
 } from 'lucide-react';
 import type {
   ArticleDoc,
@@ -29,7 +31,13 @@ import type {
   ChannelDoc,
   ContentPhotoItem,
 } from '../types/studio';
-import { analyzeArticleSeo, computeWordCount, markdownToHtml, slugify } from '../lib/seoAnalyzer';
+import {
+  analyzeArticleSeo,
+  computeWordCount,
+  generateCompleteBlogHtml,
+  markdownToHtml,
+  slugify,
+} from '../lib/seoAnalyzer';
 import { PinDesignerModal, PRESET_ASSETS } from './PinDesignerModal';
 
 const ARTICLE_STRUCTURE_TEMPLATES: Array<{ id: ArticleTemplateId; label: string }> = [
@@ -177,6 +185,14 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
     open: false,
     mode: 'cover',
   });
+  const [htmlModalOpen, setHtmlModalOpen] = useState(false);
+  const [htmlOpts, setHtmlOpts] = useState({
+    includeTitle: true,
+    includeFeaturedImage: true,
+    includeExcerpt: true,
+    includeStyleTag: true,
+    includeJsonLd: true,
+  });
 
   useEffect(() => {
     localStorage.setItem('lokapress_blog_layout', blogReaderLayout);
@@ -189,6 +205,14 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
 
   const seoAudit = useMemo(() => analyzeArticleSeo(article), [article]);
   const h2Headings = useMemo(() => extractH2Headings(article.contentMarkdown), [article.contentMarkdown]);
+  const generatedFullHtml = useMemo(() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return generateCompleteBlogHtml(article, {
+      layout: blogReaderLayout,
+      ...htmlOpts,
+      originUrl: origin,
+    });
+  }, [article, blogReaderLayout, htmlOpts]);
   const wpChannels = useMemo(
     () => channels.filter((c) => c.platform === 'wordpress'),
     [channels]
@@ -801,29 +825,41 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                   placeholder="Judul Artikel Utama (H1)..."
                   className="flex-1 text-xl font-bold font-display bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none border-b border-transparent focus:border-slate-200 dark:focus:border-slate-700 pb-1"
                 />
-                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode('write')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        editorMode === 'write'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Markdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode('preview')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        editorMode === 'preview'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Pratinjau
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => setEditorMode('write')}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      editorMode === 'write'
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
+                    onClick={() => setHtmlModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors whitespace-nowrap"
+                    title="Generate kode HTML siap tempel untuk Blogspot atau WordPress"
                   >
-                    Markdown
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorMode('preview')}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      editorMode === 'preview'
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Pratinjau
+                    <Code2 className="w-3.5 h-3.5" />
+                    Kode HTML
                   </button>
                 </div>
               </div>
@@ -957,20 +993,42 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyText('html-blog', article.contentHtml || markdownToHtml(article.contentMarkdown))
-                      }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-                    >
-                      {copiedKey === 'html-blog' ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      Salin HTML Blog
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            'html-blog',
+                            generateCompleteBlogHtml(article, {
+                              layout: blogReaderLayout,
+                              includeTitle: true,
+                              includeFeaturedImage: true,
+                              includeExcerpt: true,
+                              includeStyleTag: true,
+                              includeJsonLd: false,
+                              originUrl: typeof window !== 'undefined' ? window.location.origin : '',
+                            })
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                      >
+                        {copiedKey === 'html-blog' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        Salin HTML Blog
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setHtmlModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Code2 className="w-3.5 h-3.5" />
+                        Generate Kode HTML
+                      </button>
+                    </div>
                   </div>
 
                   {/* Interactive Blog Reader Canvas */}
@@ -1544,6 +1602,190 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
           }
         }}
       />
+
+      {htmlModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-4xl theme-surface bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden my-auto">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-bold font-display text-slate-900 dark:text-slate-100">
+                  Generator Kode HTML Blog (Blogspot &amp; WordPress)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Menyertakan judul, gambar sampul, foto isi artikel, gaya template, dan tautan gambar absolut agar langsung tampil saat ditempel.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHtmlModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                aria-label="Tutup generator HTML"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHtmlOpts({
+                        includeTitle: true,
+                        includeFeaturedImage: true,
+                        includeExcerpt: true,
+                        includeStyleTag: true,
+                        includeJsonLd: true,
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 rounded-lg hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors whitespace-nowrap"
+                  >
+                    Preset Blogspot / Web Lengkap
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHtmlOpts({
+                        includeTitle: false,
+                        includeFeaturedImage: true,
+                        includeExcerpt: true,
+                        includeStyleTag: true,
+                        includeJsonLd: false,
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+                  >
+                    Preset WordPress (Tanpa H1 Ganda)
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">Gaya:</span>
+                  <select
+                    value={blogReaderLayout}
+                    onChange={(e) => setBlogReaderLayout(e.target.value as BlogReaderLayoutId)}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs text-slate-800 dark:text-slate-100"
+                  >
+                    {BLOG_READER_LAYOUTS.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-xs text-slate-700 dark:text-slate-300">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.includeTitle}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, includeTitle: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>Judul H1</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.includeFeaturedImage}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, includeFeaturedImage: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>Gambar Sampul</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.includeExcerpt}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, includeExcerpt: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>Ringkasan</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.includeStyleTag}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, includeStyleTag: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>CSS Gaya Template</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.includeJsonLd}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, includeJsonLd: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>FAQ JSON-LD</span>
+                </label>
+              </div>
+
+              <textarea
+                readOnly
+                rows={13}
+                value={generatedFullHtml}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 p-4 font-mono text-xs leading-relaxed focus:outline-none"
+              />
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                <strong>Cara tempel di Blogspot (Blogger):</strong> Buat postingan baru → klik ikon pensil di kiri atas editor → pilih{' '}
+                <strong>Tampilan HTML</strong> → tempel seluruh kode di atas. Di <strong>WordPress</strong>, tambahkan blok{' '}
+                <strong>HTML Khusus (Custom HTML)</strong> atau tab <em>Text/Code</em>.
+              </p>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/40">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                {generatedFullHtml.length.toLocaleString('id-ID')} karakter HTML
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([generatedFullHtml], { type: 'text/html;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${article.slug || slugify(article.title) || 'artikel-blog'}.html`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh .html
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyText('generated-html-modal', generatedFullHtml)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                >
+                  {copiedKey === 'generated-html-modal' ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'generated-html-modal' ? 'Kode HTML Disalin' : 'Salin Kode HTML'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
