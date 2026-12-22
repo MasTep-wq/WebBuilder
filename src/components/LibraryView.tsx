@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Edit3, CalendarClock, Trash2, Archive, Plus } from 'lucide-react';
+import { Search, Edit3, CalendarClock, Trash2, Archive, Plus, Download } from 'lucide-react';
 import type { ArticleDoc, WorkflowStage } from '../types/studio';
+import { buildPinterestBusinessCsv, downloadPinterestCsv } from '../lib/pinterestCsv';
 
 interface LibraryViewProps {
   articles: ArticleDoc[];
@@ -49,7 +50,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
             {(
               [
@@ -73,6 +74,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={() => {
+              const origin = typeof window !== 'undefined' ? window.location.origin : '';
+              const csv = buildPinterestBusinessCsv(filtered, { originUrl: origin });
+              const dateTag = new Date().toISOString().slice(0, 10);
+              downloadPinterestCsv(`pinterest-bisnis-bulk-${dateTag}.csv`, csv);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Ekspor seluruh artikel yang tampil ke CSV unggah massal Pinterest Bisnis"
+          >
+            <Download className="w-3.5 h-3.5" />
+            CSV Pinterest ({filtered.length})
+          </button>
 
           <button
             type="button"

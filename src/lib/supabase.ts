@@ -190,6 +190,8 @@ export function rowToArticle(row: DbRow): ArticleDoc {
       boardName: String(rawPin.boardName || 'Inspirasi'),
       overlayHeadline: String(rawPin.overlayHeadline || ''),
       imageUrl: String(rawPin.imageUrl || ''),
+      destinationUrl: String(rawPin.destinationUrl || ''),
+      publishDate: String(rawPin.publishDate || ''),
     },
     createdAt: row.created_at,
     updatedAt: row.updated_at,

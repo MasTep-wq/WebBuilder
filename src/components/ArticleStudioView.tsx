@@ -38,6 +38,11 @@ import {
   markdownToHtml,
   slugify,
 } from '../lib/seoAnalyzer';
+import {
+  buildPinterestBusinessCsv,
+  downloadPinterestCsv,
+  resolvePinterestMediaUrl,
+} from '../lib/pinterestCsv';
 import { PinDesignerModal, PRESET_ASSETS } from './PinDesignerModal';
 
 const ARTICLE_STRUCTURE_TEMPLATES: Array<{ id: ArticleTemplateId; label: string }> = [
@@ -232,6 +237,24 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
     () => channels.filter((c) => c.platform === 'wordpress'),
     [channels]
   );
+  const pinterestMediaStatus = useMemo(() => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return resolvePinterestMediaUrl(article, origin);
+  }, [article]);
+
+  const handleDownloadPinterestCsv = () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const csv = buildPinterestBusinessCsv([article], { originUrl: origin });
+    const fileSlug = article.slug || slugify(article.title) || 'pinterest-pin';
+    downloadPinterestCsv(`pinterest-bisnis-${fileSlug}.csv`, csv);
+    setFeedback({
+      type: 'success',
+      text:
+        pinterestMediaStatus.issue === 'data_uri'
+          ? 'File CSV Pinterest diunduh. Catatan: gambar Pin berformat base64 lokal belum diisi ke kolom Media URL — tempel URL gambar publik (https://...) sebelum mengunggah.'
+          : 'File CSV Pinterest Bisnis berhasil diunduh dan siap diunggah melalui Pinterest Bulk Create Pins.',
+    });
+  };
 
   const updateFields = (patch: Partial<ArticleDoc>) => {
     const next: ArticleDoc = {
@@ -1359,17 +1382,28 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                       Materi Pin Pinterest (2:3)
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Foto & tipografi Pin disesuaikan otomatis dengan konten untuk jadwal Pinterest API v5
+                      Siap dijadwalkan via Pinterest API v5 atau diunduh sebagai CSV untuk unggah massal di Pinterest Bisnis
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setDesignerModal({ open: true, mode: 'pinterest' })}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    Desain Gambar Pin
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadPinterestCsv}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                      title="Unduh file CSV sesuai format Pinterest Business Bulk Create Pins"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Unduh CSV Pinterest
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDesignerModal({ open: true, mode: 'pinterest' })}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      Desain Gambar Pin
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
@@ -1399,22 +1433,72 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                             pinterestPin: { ...article.pinterestPin, title: e.target.value },
                           })
                         }
+                        maxLength={100}
                         className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Nama Papan (Board)
+                        </label>
+                        <input
+                          type="text"
+                          value={article.pinterestPin.boardName}
+                          onChange={(e) =>
+                            updateFields({
+                              pinterestPin: { ...article.pinterestPin, boardName: e.target.value },
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                          Tanggal Publikasi CSV (Opsional)
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={article.pinterestPin.publishDate || ''}
+                          onChange={(e) =>
+                            updateFields({
+                              pinterestPin: { ...article.pinterestPin, publishDate: e.target.value },
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Link Tujuan Artikel (Kolom Link CSV)
+                      </label>
+                      <input
+                        type="url"
+                        value={article.pinterestPin.destinationUrl || ''}
+                        onChange={(e) =>
+                          updateFields({
+                            pinterestPin: { ...article.pinterestPin, destinationUrl: e.target.value },
+                          })
+                        }
+                        placeholder={`https://bloganda.com/${article.slug || 'judul-artikel'}`}
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                        Nama Papan (Board) Disarankan
+                        URL Gambar Pin Publik (Kolom Media URL CSV)
                       </label>
                       <input
                         type="text"
-                        value={article.pinterestPin.boardName}
+                        value={article.pinterestPin.imageUrl}
                         onChange={(e) =>
                           updateFields({
-                            pinterestPin: { ...article.pinterestPin, boardName: e.target.value },
+                            pinterestPin: { ...article.pinterestPin, imageUrl: e.target.value },
                           })
                         }
-                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
+                        placeholder="https://... (tautan publik langsung ke gambar JPG/PNG)"
+                        className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
                       />
                     </div>
                     <div>
@@ -1429,11 +1513,30 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                             pinterestPin: { ...article.pinterestPin, description: e.target.value },
                           })
                         }
+                        maxLength={500}
                         className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100"
                       />
                     </div>
                   </div>
                 </div>
+
+                {(pinterestMediaStatus.issue === 'data_uri' ||
+                  pinterestMediaStatus.issue === 'ephemeral' ||
+                  pinterestMediaStatus.issue === 'missing') && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                    <strong>Perhatian Media URL:</strong> Pinterest Bisnis mewajibkan kolom <code>Media URL</code> berupa tautan publik langsung (<code>https://...</code>). Saat ini gambar Pin masih{' '}
+                    {pinterestMediaStatus.issue === 'data_uri'
+                      ? 'berupa hasil desain lokal (base64).'
+                      : pinterestMediaStatus.issue === 'ephemeral'
+                        ? 'memakai tautan sementara server (/api/media/).'
+                        : 'belum diisi.'}{' '}
+                    Klik <strong>&ldquo;Cari Foto Konten&rdquo;</strong> atau tempel URL gambar publik di kolom di atas sebelum mengunggah CSV.
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <strong>Format resmi Pinterest Bisnis:</strong> <code>Title</code>, <code>Media URL</code>, <code>Pinterest board</code>, <code>Thumbnail</code>, <code>Description</code>, <code>Link</code>, <code>Publish date</code>, <code>Keywords</code>. Unggah di Pinterest Business → <strong>Create → Bulk create Pins</strong>.
+                </p>
               </div>
 
               <div className="space-y-4">

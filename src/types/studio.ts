@@ -23,6 +23,8 @@ export interface PinterestPinData {
   boardName: string;
   overlayHeadline: string;
   imageUrl: string;
+  destinationUrl?: string;
+  publishDate?: string;
 }
 
 export interface ArticleDoc {
