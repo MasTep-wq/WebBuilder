@@ -49,6 +49,7 @@ import { LibraryView } from './components/LibraryView';
 import { PRESET_ASSETS } from './components/PinDesignerModal';
 import { LandingPage } from './components/LandingPage';
 import { GuideModal } from './components/GuideModal';
+import { BrandLogo, BrandMark } from './components/BrandLogo';
 
 type WorkspaceView = 'studio' | 'research' | 'scheduler' | 'channels' | 'library';
 
@@ -985,8 +986,9 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-teal-700" />
+      <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center gap-4">
+        <BrandMark size={44} className="animate-pulse" />
+        <Loader2 className="w-5 h-5 animate-spin text-teal-700" />
       </div>
     );
   }
@@ -1038,12 +1040,7 @@ export default function App() {
     return (
       <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex flex-col">
         <header className="h-16 px-6 lg:px-10 theme-surface bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2.5 text-lg font-bold font-display text-slate-900 dark:text-slate-100">
-            <span className="w-7 h-7 rounded-lg bg-teal-700 text-white inline-flex items-center justify-center text-xs font-bold font-mono">
-              LP
-            </span>
-            <span>LokaPress Studio</span>
-          </div>
+          <BrandLogo size={32} />
           <button
             type="button"
             onClick={handleSignOut}
@@ -1141,13 +1138,8 @@ export default function App() {
     <div className="min-h-screen theme-canvas bg-slate-50 dark:bg-slate-950 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-64 theme-surface bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
-          <span className="w-7 h-7 rounded-lg bg-teal-700 text-white inline-flex items-center justify-center text-xs font-bold font-mono shrink-0">
-            LP
-          </span>
-          <span className="text-base font-bold font-display tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            LokaPress Studio
-          </span>
+        <div className="h-16 px-5 flex items-center border-b border-slate-200 dark:border-slate-800">
+          <BrandLogo size={32} />
         </div>
 
         <nav className="flex-1 p-4 space-y-1">
@@ -1233,9 +1225,7 @@ export default function App() {
           />
           <aside className="relative w-64 max-w-[80vw] theme-surface bg-white dark:bg-slate-900 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 z-10">
             <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
-              <span className="text-base font-bold font-display text-slate-900 dark:text-slate-100">
-                LokaPress Studio
-              </span>
+              <BrandLogo size={30} />
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}

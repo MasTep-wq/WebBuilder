@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { AppThemeMode, FontStyleId } from '../types/studio';
 import { PRESET_ASSETS } from './PinDesignerModal';
+import { BrandLogo } from './BrandLogo';
 
 type AuthTabMode = 'login' | 'register' | 'reset';
 
@@ -532,12 +533,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-6">
           <a
             href="#"
-            className="flex items-center gap-2.5 text-lg font-bold font-display tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="inline-flex items-center whitespace-nowrap shrink-0"
+            aria-label="LokaPress Studio"
           >
-            <span className="w-7 h-7 rounded-lg bg-teal-700 text-white inline-flex items-center justify-center text-xs font-bold font-mono">
-              LP
-            </span>
-            <span>LokaPress Studio</span>
+            <BrandLogo size={34} />
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
@@ -1241,11 +1240,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 py-8 px-5 sm:px-8">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-          <div className="flex items-center gap-2.5">
-            <Sparkles className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-            <span className="font-semibold text-slate-800 dark:text-slate-200">
-              LokaPress Studio
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <BrandLogo size={28} />
             <span aria-hidden="true">·</span>
             <span>Riset SEO, Penulis Artikel AI, Foto CC0 &amp; Auto-Publisher</span>
           </div>
