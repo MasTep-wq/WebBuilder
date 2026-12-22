@@ -262,17 +262,27 @@ export const PinDesignerModal: React.FC<PinDesignerModalProps> = ({
       return;
     }
 
+    const matchedProxy = matchedPhotos.find((p) => p.url === bgImageUrl)?.proxyUrl;
+    const initialSrc = matchedProxy || bgImageUrl;
+    let triedFallback = false;
+
     const image = new Image();
-    if (!bgImageUrl.startsWith('data:') && !bgImageUrl.startsWith('/')) {
+    if (!initialSrc.startsWith('data:') && !initialSrc.startsWith('/')) {
       image.crossOrigin = 'anonymous';
     }
     image.onload = () => drawLayout(image);
     image.onerror = () => {
+      if (!triedFallback && matchedProxy && image.src !== matchedProxy) {
+        triedFallback = true;
+        image.removeAttribute('crossorigin');
+        image.src = matchedProxy;
+        return;
+      }
       setRenderError('Gambar eksternal memblokir akses canvas. Pilih foto lokal atau hasil pencarian AI.');
       drawLayout();
     };
-    image.src = bgImageUrl;
-  }, [isOpen, mode, headline, kicker, bgImageUrl, paletteId, fontId, layoutId]);
+    image.src = initialSrc;
+  }, [isOpen, mode, headline, kicker, bgImageUrl, paletteId, fontId, layoutId, matchedPhotos]);
 
   if (!isOpen) return null;
 
@@ -301,7 +311,7 @@ export const PinDesignerModal: React.FC<PinDesignerModalProps> = ({
           found.find((p) =>
             mode === 'pinterest' ? p.orientation === 'portrait' : p.orientation === 'landscape'
           ) || found[0];
-        setBgImageUrl(preferred.url);
+        setBgImageUrl(preferred.proxyUrl || preferred.url);
       } else {
         setRenderError('Tidak ditemukan foto yang sesuai, coba ubah judul visual atau unggah foto.');
       }
@@ -407,9 +417,9 @@ export const PinDesignerModal: React.FC<PinDesignerModalProps> = ({
                   <button
                     key={`${photo.url}-${idx}`}
                     type="button"
-                    onClick={() => setBgImageUrl(photo.url)}
+                    onClick={() => setBgImageUrl(photo.proxyUrl || photo.url)}
                     className={`relative rounded-lg overflow-hidden border h-16 transition-all ${
-                      bgImageUrl === photo.url
+                      bgImageUrl === photo.url || bgImageUrl === photo.proxyUrl
                         ? 'border-teal-600 ring-2 ring-teal-600/30'
                         : 'border-slate-200 dark:border-slate-700'
                     }`}

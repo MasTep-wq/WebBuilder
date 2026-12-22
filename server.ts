@@ -15,6 +15,41 @@ const PORT = Number(process.env.PORT ?? 3000);
 
 app.use(express.json({ limit: '15mb' }));
 
+function cleanEnvString(val?: string): string {
+  return (val || '').trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+app.get('/api/supabase-public-config', (_req, res) => {
+  const rawUrl = cleanEnvString(
+    process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+  ).replace(/\/+$/, '');
+  const anonKey = cleanEnvString(
+    process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+      process.env.SUPABASE_ANON_KEY
+  );
+  let url = '';
+  let issue: '' | 'postgres_uri' | 'invalid_url' = '';
+  if (rawUrl) {
+    if (/^postgres(ql)?:\/\//i.test(rawUrl)) {
+      issue = 'postgres_uri';
+    } else {
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          url = parsed.origin;
+        } else {
+          issue = 'invalid_url';
+        }
+      } catch {
+        issue = 'invalid_url';
+      }
+    }
+  }
+  res.json({ url, anonKey, issue });
+});
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -94,11 +129,31 @@ function escapeHtmlAttr(str: string): string {
 }
 
 function isSafeMediaUrl(url: string): boolean {
+  const clean = url.trim();
   return (
-    url.startsWith('/api/media/') ||
-    url.startsWith('/src/assets/') ||
-    /^https?:\/\/[^\s]+$/i.test(url)
+    clean.startsWith('/api/media/') ||
+    clean.startsWith('/src/assets/') ||
+    clean.startsWith('/assets/') ||
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(clean) ||
+    /^https?:\/\/[^\s<>"]+$/i.test(clean)
   );
+}
+
+function parseMarkdownImageLine(line: string): { alt: string; url: string } | null {
+  if (!line.startsWith('![')) return null;
+  const closeBracket = line.indexOf('](');
+  if (closeBracket === -1 || !line.endsWith(')')) return null;
+  const alt = line.slice(2, closeBracket);
+  let inner = line.slice(closeBracket + 2, -1).trim();
+  const quotedTitle = inner.match(/^(.+?)\s+"[^"]*"\s*$/);
+  if (quotedTitle) {
+    inner = quotedTitle[1].trim();
+  }
+  if (inner.startsWith('<') && inner.endsWith('>')) {
+    inner = inner.slice(1, -1).trim();
+  }
+  if (!inner || /\s/.test(inner)) return null;
+  return { alt, url: inner };
 }
 
 function markdownToHtml(md: string): string {
@@ -127,6 +182,13 @@ function markdownToHtml(md: string): string {
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.+?)\*/g, '<em>$1</em>')
       .replace(/`(.+?)`/g, '<code>$1</code>')
+      .replace(
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/(?:api\/media|src\/assets|assets)\/[^\s)]+)\)/g,
+        (_m, alt, url) =>
+          isSafeMediaUrl(url)
+            ? `<img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(alt || 'Ilustrasi artikel')}" referrerpolicy="no-referrer" loading="lazy" />`
+            : _m
+      )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
@@ -174,11 +236,11 @@ function markdownToHtml(md: string): string {
     }
     flushTable();
 
-    const imgMatch = line.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (imgMatch && isSafeMediaUrl(imgMatch[2])) {
+    const parsedImg = parseMarkdownImageLine(line);
+    if (parsedImg && isSafeMediaUrl(parsedImg.url)) {
       closeLists();
-      const altText = imgMatch[1].trim() || 'Ilustrasi artikel';
-      const srcUrl = imgMatch[2].trim();
+      const altText = parsedImg.alt.trim() || 'Ilustrasi artikel';
+      const srcUrl = parsedImg.url.trim();
       htmlLines.push(
         `<figure class="article-figure"><img src="${escapeHtmlAttr(srcUrl)}" alt="${escapeHtmlAttr(altText)}" referrerpolicy="no-referrer" loading="lazy" /><figcaption>${inlineFormat(altText)}</figcaption></figure>`
       );
@@ -593,6 +655,7 @@ ${contentMarkdown}`,
 
 interface ContentPhotoCandidate {
   url: string;
+  proxyUrl?: string;
   title: string;
   width: number;
   height: number;
@@ -752,8 +815,9 @@ async function fetchWikipediaPageImageCandidates(searchQuery: string): Promise<R
     const thumb = page.thumbnail;
     if (!thumb?.source) continue;
     if ((thumb.width || 0) < 480 || (thumb.height || 0) < 340) continue;
+    const cleanThumbUrl = thumb.source.split('?')[0];
     results.push({
-      sourceUrl: thumb.source,
+      sourceUrl: cleanThumbUrl,
       title: page.title || searchQuery,
       width: thumb.width || 1200,
       height: thumb.height || 800,
@@ -1106,8 +1170,12 @@ app.post('/api/ai/content-photos', async (req, res) => {
           const filename = `photo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
           fs.writeFileSync(path.join(MEDIA_DIR, filename), Buffer.from(arrayBuf));
 
+          const resolvedPublicUrl =
+            imgResp.url && /^https?:\/\//i.test(imgResp.url) ? imgResp.url : cand.sourceUrl;
+
           return {
-            url: `/api/media/${filename}`,
+            url: resolvedPublicUrl,
+            proxyUrl: `/api/media/${filename}`,
             title: cand.title,
             width: cand.width,
             height: cand.height,
@@ -1330,6 +1398,24 @@ async function executeChannelPublish(
         if (fs.existsSync(assetPath)) {
           resolvedDataUrl = `data:image/jpeg;base64,${fs.readFileSync(assetPath).toString('base64')}`;
         }
+      } else if (/^https?:\/\//i.test(src)) {
+        try {
+          const remoteResp = await fetch(src, {
+            headers: { 'User-Agent': 'LokaPressStudio/1.0' },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (remoteResp.ok) {
+            const cType = remoteResp.headers.get('content-type') || 'image/jpeg';
+            if (cType.startsWith('image/')) {
+              const buf = Buffer.from(await remoteResp.arrayBuffer());
+              if (buf.byteLength > 0 && buf.byteLength <= 6_000_000) {
+                resolvedDataUrl = `data:${cType.split(';')[0]};base64,${buf.toString('base64')}`;
+              }
+            }
+          }
+        } catch {
+          // Skip remote download failure gracefully
+        }
       }
       const match = resolvedDataUrl.match(/^data:(image\/\w+);base64,(.+)$/);
       if (!match) return {};
@@ -1359,7 +1445,9 @@ async function executeChannelPublish(
       featuredMediaId = uploadedCover.id;
     }
 
-    let htmlWithWpImages = article.contentHtml || markdownToHtml(article.contentMarkdown || '');
+    let htmlWithWpImages = (article.contentMarkdown || '').trim()
+      ? markdownToHtml(article.contentMarkdown)
+      : article.contentHtml || '';
     const inlineMatches = Array.from(
       htmlWithWpImages.matchAll(/src="(\/(?:api\/media|src\/assets)\/[^"]+)"/g)
     );
@@ -1593,6 +1681,8 @@ app.get('/api/media/:filename', (req, res) => {
   if (!fs.existsSync(fullPath)) {
     return res.status(404).send('Not found');
   }
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'public, max-age=604800');
   return res.sendFile(fullPath);
 });
 

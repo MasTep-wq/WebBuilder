@@ -32,11 +32,31 @@ function escapeHtmlAttr(str: string): string {
 }
 
 function isSafeMediaUrl(url: string): boolean {
+  const clean = url.trim();
   return (
-    url.startsWith('/api/media/') ||
-    url.startsWith('/src/assets/') ||
-    /^https?:\/\/[^\s]+$/i.test(url)
+    clean.startsWith('/api/media/') ||
+    clean.startsWith('/src/assets/') ||
+    clean.startsWith('/assets/') ||
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(clean) ||
+    /^https?:\/\/[^\s<>"]+$/i.test(clean)
   );
+}
+
+function parseMarkdownImageLine(line: string): { alt: string; url: string } | null {
+  if (!line.startsWith('![')) return null;
+  const closeBracket = line.indexOf('](');
+  if (closeBracket === -1 || !line.endsWith(')')) return null;
+  const alt = line.slice(2, closeBracket);
+  let inner = line.slice(closeBracket + 2, -1).trim();
+  const quotedTitle = inner.match(/^(.+?)\s+"[^"]*"\s*$/);
+  if (quotedTitle) {
+    inner = quotedTitle[1].trim();
+  }
+  if (inner.startsWith('<') && inner.endsWith('>')) {
+    inner = inner.slice(1, -1).trim();
+  }
+  if (!inner || /\s/.test(inner)) return null;
+  return { alt, url: inner };
 }
 
 export function markdownToHtml(md: string): string {
@@ -65,6 +85,13 @@ export function markdownToHtml(md: string): string {
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\*(.+?)\*/g, '<em>$1</em>')
       .replace(/`(.+?)`/g, '<code>$1</code>')
+      .replace(
+        /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|\/(?:api\/media|src\/assets|assets)\/[^\s)]+)\)/g,
+        (_m, alt, url) =>
+          isSafeMediaUrl(url)
+            ? `<img src="${escapeHtmlAttr(url)}" alt="${escapeHtmlAttr(alt || 'Ilustrasi artikel')}" referrerpolicy="no-referrer" loading="lazy" />`
+            : _m
+      )
       .replace(
         /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
         '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
@@ -112,11 +139,11 @@ export function markdownToHtml(md: string): string {
     }
     flushTable();
 
-    const imgMatch = line.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (imgMatch && isSafeMediaUrl(imgMatch[2])) {
+    const parsedImg = parseMarkdownImageLine(line);
+    if (parsedImg && isSafeMediaUrl(parsedImg.url)) {
       closeLists();
-      const altText = imgMatch[1].trim() || 'Ilustrasi artikel';
-      const srcUrl = imgMatch[2].trim();
+      const altText = parsedImg.alt.trim() || 'Ilustrasi artikel';
+      const srcUrl = parsedImg.url.trim();
       htmlLines.push(
         `<figure class="article-figure"><img src="${escapeHtmlAttr(srcUrl)}" alt="${escapeHtmlAttr(altText)}" referrerpolicy="no-referrer" loading="lazy" /><figcaption>${inlineFormat(altText)}</figcaption></figure>`
       );
@@ -390,6 +417,7 @@ export function analyzeArticleSeo(article: Pick<
 
 export interface GenerateBlogHtmlOptions {
   layout: BlogReaderLayoutId;
+  fullDocument?: boolean;
   includeTitle: boolean;
   includeFeaturedImage: boolean;
   includeExcerpt: boolean;
@@ -431,20 +459,37 @@ export function generateCompleteBlogHtml(
   options: GenerateBlogHtmlOptions
 ): string {
   const origin = options.originUrl || '';
-  const bodyRaw = article.contentHtml || markdownToHtml(article.contentMarkdown || '');
+  const bodyRaw = (article.contentMarkdown || '').trim()
+    ? markdownToHtml(article.contentMarkdown)
+    : article.contentHtml || '';
   const bodyHtml = absolutizeRelativeMediaUrlsInHtml(bodyRaw, origin);
   const coverUrl = resolveExternalMediaUrl(article.featuredImageUrl, origin);
   const coverAlt = escapeHtmlAttr(article.featuredImageAlt || article.title || 'Gambar sampul artikel');
   const safeTitle = escapeHtmlAttr(article.title || 'Judul Artikel');
+  const safeMetaTitle = escapeHtmlAttr(article.metaTitle || article.title || 'Artikel Blog');
+  const safeMetaDesc = escapeHtmlAttr(
+    article.metaDescription || article.excerpt || article.title || 'Artikel editorial lengkap.'
+  );
   const safeExcerpt = escapeHtmlAttr(article.excerpt || '');
   const safeCategory = escapeHtmlAttr(article.wordpressCategory || 'Artikel');
   const headings = extractBodyH2Headings(article.contentMarkdown || '').slice(0, 6);
+  const isFullDoc = Boolean(options.fullDocument);
+  const langCode = article.language === 'en' ? 'en' : 'id';
 
-  const scopedStyles = options.includeStyleTag
-    ? `<style>
-  .lp-article{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1e293b;line-height:1.78;max-width:${
-    options.layout === 'minimal' ? '64ch' : '780px'
-  };margin:0 auto;font-size:16px}
+  const pageCss = isFullDoc
+    ? `  *,*::before,*::after{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#f8fafc;color:#1e293b;font-family:'DM Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+  .lp-page{max-width:${options.layout === 'minimal' ? '760px' : '860px'};margin:0 auto;padding:40px 20px 64px}
+  .lp-article{background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:36px 40px;font-family:'DM Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1e293b;line-height:1.78;font-size:16px}
+  .lp-article h1.lp-title,.lp-article h2,.lp-article h3{font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif}`
+    : `  .lp-article{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1e293b;line-height:1.78;max-width:${
+        options.layout === 'minimal' ? '64ch' : '780px'
+      };margin:0 auto;font-size:16px}`;
+
+  const scopedStyles =
+    options.includeStyleTag || isFullDoc
+      ? `<style>
+${pageCss}
   .lp-article .lp-header{margin-bottom:24px;padding-bottom:18px;border-bottom:1px solid #e2e8f0;${
     options.layout === 'minimal' ? 'text-align:center;' : ''
   }}
@@ -469,58 +514,108 @@ export function generateCompleteBlogHtml(
   .lp-article.lp-layout-magazine blockquote{text-align:center;font-style:italic;background:#f0fdfa;border-color:#99f6e4}
   .lp-article.lp-layout-digest h2{padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0}
   .lp-article.lp-layout-minimal figure.lp-cover,.lp-article.lp-layout-minimal figure.article-figure{border:none;background:transparent}
-  .lp-article.lp-layout-minimal figcaption{border-top:none;text-align:center}
+  .lp-article.lp-layout-minimal figcaption{border-top:none;text-align:center}${
+    isFullDoc
+      ? `\n  @media (max-width:640px){.lp-page{padding:16px 12px 40px}.lp-article{padding:22px 18px;border-radius:12px}}`
+      : ''
+  }
 </style>`
-    : '';
+      : '';
 
-  const parts: string[] = [];
-  if (scopedStyles) parts.push(scopedStyles);
-
-  parts.push(`<article class="lp-article lp-layout-${options.layout}">`);
+  const articleParts: string[] = [];
+  articleParts.push(`<article class="lp-article lp-layout-${options.layout}">`);
 
   if (options.includeTitle || (options.includeExcerpt && safeExcerpt)) {
-    parts.push('  <header class="lp-header">');
+    articleParts.push('  <header class="lp-header">');
     if (safeCategory) {
-      parts.push(`    <div class="lp-cat">${safeCategory}</div>`);
+      articleParts.push(`    <div class="lp-cat">${safeCategory}</div>`);
     }
     if (options.includeTitle && article.title.trim()) {
-      parts.push(`    <h1 class="lp-title">${safeTitle}</h1>`);
+      articleParts.push(`    <h1 class="lp-title">${safeTitle}</h1>`);
     }
     if (options.includeExcerpt && safeExcerpt) {
-      parts.push(`    <p class="lp-excerpt">${safeExcerpt}</p>`);
+      articleParts.push(`    <p class="lp-excerpt">${safeExcerpt}</p>`);
     }
-    parts.push('  </header>');
+    articleParts.push('  </header>');
   }
 
   if (options.includeFeaturedImage && coverUrl) {
-    parts.push('  <figure class="lp-cover">');
-    parts.push(
+    articleParts.push('  <figure class="lp-cover">');
+    articleParts.push(
       `    <img src="${escapeHtmlAttr(coverUrl)}" alt="${coverAlt}" loading="eager" referrerpolicy="no-referrer" />`
     );
     if (article.featuredImageAlt.trim()) {
-      parts.push(`    <figcaption>${coverAlt}</figcaption>`);
+      articleParts.push(`    <figcaption>${coverAlt}</figcaption>`);
     }
-    parts.push('  </figure>');
+    articleParts.push('  </figure>');
   }
 
   if (options.layout === 'digest' && headings.length >= 2) {
-    parts.push('  <div class="lp-toc">');
-    parts.push('    <div class="lp-toc-title">Poin Bahasan Artikel</div>');
-    parts.push('    <ol>');
+    articleParts.push('  <div class="lp-toc">');
+    articleParts.push('    <div class="lp-toc-title">Poin Bahasan Artikel</div>');
+    articleParts.push('    <ol>');
     for (const h of headings) {
-      parts.push(`      <li>${escapeHtmlAttr(h)}</li>`);
+      articleParts.push(`      <li>${escapeHtmlAttr(h)}</li>`);
     }
-    parts.push('    </ol>');
-    parts.push('  </div>');
+    articleParts.push('    </ol>');
+    articleParts.push('  </div>');
   }
 
-  parts.push(`  <div class="lp-body">\n${bodyHtml}\n  </div>`);
-  parts.push('</article>');
+  articleParts.push(`  <div class="lp-body">\n${bodyHtml}\n  </div>`);
+  articleParts.push('</article>');
 
-  if (options.includeJsonLd && article.faqJsonLd.trim()) {
-    const safeJsonLd = article.faqJsonLd.trim().replace(/<\/script/gi, '<\\/script');
-    parts.push(`<script type="application/ld+json">\n${safeJsonLd}\n</script>`);
+  const articleHtml = articleParts.join('\n');
+  const jsonLdBlock =
+    options.includeJsonLd && article.faqJsonLd.trim()
+      ? `<script type="application/ld+json">\n${article.faqJsonLd.trim().replace(/<\/script/gi, '<\\/script')}\n</script>`
+      : '';
+
+  if (isFullDoc) {
+    const ogImageMeta =
+      coverUrl && /^https?:\/\//i.test(coverUrl)
+        ? `\n    <meta property="og:image" content="${escapeHtmlAttr(coverUrl)}" />\n    <meta name="twitter:image" content="${escapeHtmlAttr(coverUrl)}" />`
+        : '';
+
+    return [
+      '<!doctype html>',
+      `<html lang="${langCode}">`,
+      '  <head>',
+      '    <meta charset="UTF-8" />',
+      '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      `    <title>${safeMetaTitle}</title>`,
+      `    <meta name="description" content="${safeMetaDesc}" />`,
+      `    <meta property="og:title" content="${safeMetaTitle}" />`,
+      `    <meta property="og:description" content="${safeMetaDesc}" />`,
+      '    <meta property="og:type" content="article" />' + ogImageMeta,
+      '    <meta name="twitter:card" content="summary_large_image" />',
+      `    <meta name="twitter:title" content="${safeMetaTitle}" />`,
+      `    <meta name="twitter:description" content="${safeMetaDesc}" />`,
+      '    <link rel="preconnect" href="https://fonts.googleapis.com" />',
+      '    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
+      '    <link',
+      '      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"',
+      '      rel="stylesheet"',
+      '    />',
+      scopedStyles,
+      jsonLdBlock,
+      '  </head>',
+      '  <body>',
+      '    <main class="lp-page">',
+      articleHtml
+        .split('\n')
+        .map((line) => `      ${line}`)
+        .join('\n'),
+      '    </main>',
+      '  </body>',
+      '</html>',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
-  return parts.join('\n');
+  const fragmentParts: string[] = [];
+  if (scopedStyles) fragmentParts.push(scopedStyles);
+  fragmentParts.push(articleHtml);
+  if (jsonLdBlock) fragmentParts.push(jsonLdBlock);
+  return fragmentParts.join('\n');
 }

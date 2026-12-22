@@ -164,6 +164,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
   const [serpDevice, setSerpDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   const [topicPrompt, setTopicPrompt] = useState(article.title || '');
+  const [briefNotes, setBriefNotes] = useState('');
   const [targetWordCount, setTargetWordCount] = useState<number>(1000);
   const [articleTemplate, setArticleTemplate] = useState<ArticleTemplateId>('editorial');
   const [blogReaderLayout, setBlogReaderLayout] = useState<BlogReaderLayoutId>(() => {
@@ -187,6 +188,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
   });
   const [htmlModalOpen, setHtmlModalOpen] = useState(false);
   const [htmlOpts, setHtmlOpts] = useState({
+    fullDocument: true,
     includeTitle: true,
     includeFeaturedImage: true,
     includeExcerpt: true,
@@ -205,6 +207,19 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
 
   const seoAudit = useMemo(() => analyzeArticleSeo(article), [article]);
   const h2Headings = useMemo(() => extractH2Headings(article.contentMarkdown), [article.contentMarkdown]);
+  const previewBodyHtml = useMemo(
+    () =>
+      (article.contentMarkdown || '').trim()
+        ? markdownToHtml(article.contentMarkdown)
+        : article.contentHtml || '',
+    [article.contentMarkdown, article.contentHtml]
+  );
+  const hasEphemeralMediaLinks = useMemo(
+    () =>
+      article.contentMarkdown.includes('/api/media/') ||
+      article.featuredImageUrl.includes('/api/media/'),
+    [article.contentMarkdown, article.featuredImageUrl]
+  );
   const generatedFullHtml = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return generateCompleteBlogHtml(article, {
@@ -309,12 +324,20 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
 
       const landscape = res.photos.find((p) => p.orientation === 'landscape') || res.photos[0];
       const portrait = res.photos.find((p) => p.orientation === 'portrait') || res.photos[0];
-      const coverToUse = article.featuredImageUrl && article.featuredImageUrl !== PRESET_ASSETS[0].url
-        ? article.featuredImageUrl
-        : landscape.url;
+      const coverToUse =
+        article.featuredImageUrl &&
+        article.featuredImageUrl !== PRESET_ASSETS[0].url &&
+        !article.featuredImageUrl.includes('/api/media/photo_')
+          ? article.featuredImageUrl
+          : landscape.url;
+
+      const cleanedMarkdown = article.contentMarkdown.replace(
+        /\n?!\[[^\]]*\]\(\/api\/media\/photo_[^)]+\)\n?/g,
+        '\n'
+      );
 
       const injected = injectPhotosIntoMarkdown(
-        article.contentMarkdown,
+        cleanedMarkdown,
         res.photos,
         article.focusKeyword || subject,
         coverToUse
@@ -389,6 +412,10 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
       return;
     }
 
+    const combinedTopic = briefNotes.trim()
+      ? `${promptTopic} — Catatan khusus: ${briefNotes.trim()}`
+      : promptTopic;
+
     setIsGenerating(true);
     setFeedback(null);
     try {
@@ -396,7 +423,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          topic: promptTopic,
+          topic: combinedTopic,
           focusKeyword: article.focusKeyword || promptTopic,
           secondaryKeywords: article.secondaryKeywords,
           language: article.language,
@@ -597,9 +624,9 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
   return (
     <div className="space-y-6">
       {/* AI Brief & Generator Bar */}
-      <section className="theme-surface bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-        <div className="flex flex-col lg:flex-row lg:items-end gap-4">
-          <div className="flex-1 min-w-0">
+      <section className="theme-surface bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className="md:col-span-7 min-w-0">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Topik atau Judul Artikel Otomatis
             </label>
@@ -612,7 +639,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
             />
           </div>
 
-          <div className="w-full lg:w-48">
+          <div className="md:col-span-5 min-w-0">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Kata Kunci Fokus
             </label>
@@ -621,73 +648,86 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
               value={article.focusKeyword}
               onChange={(e) => updateFields({ focusKeyword: e.target.value })}
               placeholder="contoh: strategi seo lokal"
-              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-700"
             />
           </div>
+        </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex gap-2.5 shrink-0">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Template Artikel
-              </label>
-              <select
-                value={articleTemplate}
-                onChange={(e) => setArticleTemplate(e.target.value as ArticleTemplateId)}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                {ARTICLE_STRUCTURE_TEMPLATES.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+        <div>
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Catatan / Sudut Pandang Artikel (Opsional)
+          </label>
+          <input
+            type="text"
+            value={briefNotes}
+            onChange={(e) => setBriefNotes(e.target.value)}
+            placeholder="Contoh: Fokus untuk pemula di Indonesia, sertakan studi kasus biaya, dan akhiri dengan ajakan konsultasi"
+            className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-700"
+          />
+        </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Bahasa</label>
-              <select
-                value={article.language}
-                onChange={(e) => updateFields({ language: e.target.value as 'id' | 'en' })}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                <option value="id">Indonesia</option>
-                <option value="en">English</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Gaya</label>
-              <select
-                value={article.tone}
-                onChange={(e) => updateFields({ tone: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                <option value="Editorial Informatif">Editorial</option>
-                <option value="Persuasif Konversi">Persuasif</option>
-                <option value="Tutorial Praktis">Tutorial</option>
-                <option value="Analitis Bisnis">Profesional</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Target Kata</label>
-              <select
-                value={targetWordCount}
-                onChange={(e) => setTargetWordCount(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                <option value={600}>600</option>
-                <option value={1000}>1.000</option>
-                <option value={1500}>1.500</option>
-              </select>
-            </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-12 gap-3 items-end">
+          <div className="lg:col-span-3 min-w-0">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Template Artikel
+            </label>
+            <select
+              value={articleTemplate}
+              onChange={(e) => setArticleTemplate(e.target.value as ArticleTemplateId)}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
+            >
+              {ARTICLE_STRUCTURE_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.label}
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="lg:col-span-2 min-w-0">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Bahasa</label>
+            <select
+              value={article.language}
+              onChange={(e) => updateFields({ language: e.target.value as 'id' | 'en' })}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
+            >
+              <option value="id">Indonesia</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2 min-w-0">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Gaya</label>
+            <select
+              value={article.tone}
+              onChange={(e) => updateFields({ tone: e.target.value })}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
+            >
+              <option value="Editorial Informatif">Editorial</option>
+              <option value="Persuasif Konversi">Persuasif</option>
+              <option value="Tutorial Praktis">Tutorial</option>
+              <option value="Analitis Bisnis">Profesional</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2 min-w-0">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Target Kata</label>
+            <select
+              value={targetWordCount}
+              onChange={(e) => setTargetWordCount(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-2.5 text-sm text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-700"
+            >
+              <option value={600}>600</option>
+              <option value={1000}>1.000</option>
+              <option value={1500}>1.500</option>
+            </select>
+          </div>
+
+          <div className="col-span-2 sm:col-span-4 lg:col-span-3 flex flex-wrap items-center lg:justify-end gap-2">
             <button
               type="button"
               onClick={onGoToResearch}
-              className="px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
             >
               Riset Kata Kunci
             </button>
@@ -695,7 +735,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
               type="button"
               onClick={handleGenerateAiArticle}
               disabled={isGenerating}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
             >
               {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {isGenerating ? 'Menyusun Artikel...' : 'Buat Artikel AI'}
@@ -811,7 +851,50 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
 
           {activeTab === 'editor' && (
             <div className="p-5 space-y-4">
-              <div className="flex items-center justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Judul Artikel Utama (H1)
+                  </label>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => setEditorMode('write')}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          editorMode === 'write'
+                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Markdown
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditorMode('preview')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          editorMode === 'preview'
+                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Pratinjau
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setHtmlModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors whitespace-nowrap"
+                      title="Generate kode HTML lengkap seperti index.html atau untuk Blogspot/WordPress"
+                    >
+                      <Code2 className="w-3.5 h-3.5" />
+                      Kode HTML
+                    </button>
+                  </div>
+                </div>
+
                 <input
                   type="text"
                   value={article.title}
@@ -822,52 +905,33 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                       slug: article.slug ? article.slug : slugify(nextTitle),
                     });
                   }}
-                  placeholder="Judul Artikel Utama (H1)..."
-                  className="flex-1 text-xl font-bold font-display bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none border-b border-transparent focus:border-slate-200 dark:focus:border-slate-700 pb-1"
+                  placeholder="Tulis judul artikel utama (H1)..."
+                  className="w-full min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2.5 text-base sm:text-lg font-bold font-display text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-700"
                 />
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => setEditorMode('write')}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        editorMode === 'write'
-                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      Markdown
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorMode('preview')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        editorMode === 'preview'
-                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      Pratinjau
-                    </button>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setHtmlModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors whitespace-nowrap"
-                    title="Generate kode HTML siap tempel untuk Blogspot atau WordPress"
-                  >
-                    <Code2 className="w-3.5 h-3.5" />
-                    Kode HTML
-                  </button>
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <label className="font-medium text-slate-700 dark:text-slate-300">
+                      Ringkasan / Paragraf Pembuka (Excerpt)
+                    </label>
+                    <span className="font-mono tabular-nums text-slate-400">
+                      {article.excerpt.length} karakter
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={article.excerpt}
+                    onChange={(e) => updateFields({ excerpt: e.target.value })}
+                    placeholder="Ringkasan singkat artikel yang tampil di bawah judul blog dan pratinjau..."
+                    className="w-full min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3.5 py-2 text-xs leading-relaxed text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-700"
+                  />
                 </div>
               </div>
 
               {/* Featured Cover Banner Bar + Matched Photos Picker */}
               <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/50 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                  <div className="w-full sm:w-36 h-22 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0 flex items-center justify-center">
+                <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+                  <div className="w-full sm:w-36 h-24 rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0 flex items-center justify-center">
                     {article.featuredImageUrl ? (
                       <img
                         src={article.featuredImageUrl}
@@ -882,7 +946,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                   <div className="flex-1 min-w-0 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                        Gambar Unggulan & Alt Text WordPress
+                        Gambar Unggulan &amp; Teks Alt SEO
                       </span>
                       <div className="flex items-center gap-3">
                         <button
@@ -904,10 +968,17 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                     </div>
                     <input
                       type="text"
+                      value={article.featuredImageUrl}
+                      onChange={(e) => updateFields({ featuredImageUrl: e.target.value })}
+                      placeholder="URL gambar sampul (https://... atau hasil pencarian foto)..."
+                      className="w-full min-w-0 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-700"
+                    />
+                    <input
+                      type="text"
                       value={article.featuredImageAlt}
                       onChange={(e) => updateFields({ featuredImageAlt: e.target.value })}
                       placeholder="Teks Alt SEO (sertakan kata kunci fokus)..."
-                      className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-700"
+                      className="w-full min-w-0 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-700"
                     />
                   </div>
                 </div>
@@ -1001,23 +1072,25 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                             'html-blog',
                             generateCompleteBlogHtml(article, {
                               layout: blogReaderLayout,
+                              fullDocument: true,
                               includeTitle: true,
                               includeFeaturedImage: true,
                               includeExcerpt: true,
                               includeStyleTag: true,
-                              includeJsonLd: false,
+                              includeJsonLd: true,
                               originUrl: typeof window !== 'undefined' ? window.location.origin : '',
                             })
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+                        title="Salin halaman HTML lengkap seperti index.html"
                       >
                         {copiedKey === 'html-blog' ? (
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
-                        Salin HTML Blog
+                        {copiedKey === 'html-blog' ? 'HTML Disalin' : 'Salin HTML'}
                       </button>
 
                       <button
@@ -1108,7 +1181,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                       className={`article-prose blog-layout-${blogReaderLayout}`}
                       dangerouslySetInnerHTML={{
                         __html:
-                          article.contentHtml ||
+                          previewBodyHtml ||
                           '<p class="text-slate-400">Belum ada isi artikel untuk dipratinjau.</p>',
                       }}
                     />
@@ -1609,10 +1682,10 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-base font-bold font-display text-slate-900 dark:text-slate-100">
-                  Generator Kode HTML Blog (Blogspot &amp; WordPress)
+                  Generator Kode HTML (Format index.html, Blogspot &amp; WordPress)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Menyertakan judul, gambar sampul, foto isi artikel, gaya template, dan tautan gambar absolut agar langsung tampil saat ditempel.
+                  Menghasilkan dokumen HTML lengkap (&lt;!doctype html&gt;, meta SEO, OpenGraph, font, gaya editorial, judul, sampul, dan foto isi artikel).
                 </p>
               </div>
               <button
@@ -1632,6 +1705,7 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                     type="button"
                     onClick={() =>
                       setHtmlOpts({
+                        fullDocument: true,
                         includeTitle: true,
                         includeFeaturedImage: true,
                         includeExcerpt: true,
@@ -1639,14 +1713,39 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                         includeJsonLd: true,
                       })
                     }
-                    className="px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 rounded-lg hover:bg-teal-100 dark:hover:bg-teal-900/60 transition-colors whitespace-nowrap"
+                    className={`px-3 py-1.5 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap ${
+                      htmlOpts.fullDocument
+                        ? 'text-white bg-teal-700 border-teal-700'
+                        : 'text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/60'
+                    }`}
                   >
-                    Preset Blogspot / Web Lengkap
+                    Halaman Penuh (index.html)
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       setHtmlOpts({
+                        fullDocument: false,
+                        includeTitle: true,
+                        includeFeaturedImage: true,
+                        includeExcerpt: true,
+                        includeStyleTag: true,
+                        includeJsonLd: true,
+                      })
+                    }
+                    className={`px-3 py-1.5 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap ${
+                      !htmlOpts.fullDocument && htmlOpts.includeTitle
+                        ? 'text-white bg-teal-700 border-teal-700'
+                        : 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Blogspot (Postingan)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHtmlOpts({
+                        fullDocument: false,
                         includeTitle: false,
                         includeFeaturedImage: true,
                         includeExcerpt: true,
@@ -1654,9 +1753,13 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                         includeJsonLd: false,
                       })
                     }
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+                    className={`px-3 py-1.5 text-xs font-semibold border rounded-lg transition-colors whitespace-nowrap ${
+                      !htmlOpts.fullDocument && !htmlOpts.includeTitle
+                        ? 'text-white bg-teal-700 border-teal-700'
+                        : 'text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
                   >
-                    Preset WordPress (Tanpa H1 Ganda)
+                    WordPress (Tanpa H1)
                   </button>
                 </div>
 
@@ -1677,6 +1780,17 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
               </div>
 
               <div className="flex flex-wrap gap-4 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-xs text-slate-700 dark:text-slate-300">
+                <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={htmlOpts.fullDocument}
+                    onChange={(e) =>
+                      setHtmlOpts((prev) => ({ ...prev, fullDocument: e.target.checked }))
+                    }
+                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
+                  />
+                  <span>Dokumen Penuh (index.html)</span>
+                </label>
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1741,10 +1855,15 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-950 text-emerald-300 p-4 font-mono text-xs leading-relaxed focus:outline-none"
               />
 
+              {hasEphemeralMediaLinks && (
+                <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                  <strong>Catatan Foto Lama:</strong> Artikel ini masih memakai tautan foto sementara (<code>/api/media/</code>) yang bisa gagal dibuka di blog eksternal atau setelah server restart. Klik <strong>&ldquo;Sisipkan 3 Foto ke Isi Artikel&rdquo;</strong> di toolbar editor agar foto diganti tautan publik permanen.
+                </div>
+              )}
+
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                <strong>Cara tempel di Blogspot (Blogger):</strong> Buat postingan baru → klik ikon pensil di kiri atas editor → pilih{' '}
-                <strong>Tampilan HTML</strong> → tempel seluruh kode di atas. Di <strong>WordPress</strong>, tambahkan blok{' '}
-                <strong>HTML Khusus (Custom HTML)</strong> atau tab <em>Text/Code</em>.
+                <strong>Halaman Penuh (index.html):</strong> siap disimpan sebagai file <code>index.html</code> atau dibuka langsung di browser lengkap dengan tag SEO &amp; OpenGraph. Untuk postingan{' '}
+                <strong>Blogspot / WordPress</strong>, pilih preset Blogspot atau WordPress lalu tempel di editor HTML.
               </p>
             </div>
 
@@ -1760,14 +1879,16 @@ export const ArticleStudioView: React.FC<ArticleStudioViewProps> = ({
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = `${article.slug || slugify(article.title) || 'artikel-blog'}.html`;
+                    a.download = htmlOpts.fullDocument
+                      ? 'index.html'
+                      : `${article.slug || slugify(article.title) || 'artikel-blog'}.html`;
                     a.click();
                     URL.revokeObjectURL(url);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Unduh .html
+                  {htmlOpts.fullDocument ? 'Unduh index.html' : 'Unduh .html'}
                 </button>
                 <button
                   type="button"

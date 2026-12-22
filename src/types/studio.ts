@@ -137,6 +137,7 @@ export type BlogReaderLayoutId = 'classic' | 'magazine' | 'digest' | 'minimal';
 
 export interface ContentPhotoItem {
   url: string;
+  proxyUrl?: string;
   title: string;
   width: number;
   height: number;
